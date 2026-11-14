@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Adeeb Shihadeh <adeeb@comma.ai>
+Date: Mon, 21 Dec 2026 15:40:03 -0800
+Subject: [PATCH] drm/panel: name comma's backlights panel0-backlight
+
+openpilot opens the backlight by the name the downstream kernel gave it.
+---
+ drivers/gpu/drm/panel/panel-dwo-do0200fat07.c | 2 +-
+ drivers/gpu/drm/panel/panel-samsung-ea8074.c  | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/panel/panel-dwo-do0200fat07.c b/drivers/gpu/drm/panel/panel-dwo-do0200fat07.c
+index d0a88c3..1f71659 100644
+--- a/drivers/gpu/drm/panel/panel-dwo-do0200fat07.c
++++ b/drivers/gpu/drm/panel/panel-dwo-do0200fat07.c
+@@ -420,7 +420,7 @@ dwo_do0200fat07_create_backlight(struct dwo_do0200fat07 *ctx)
+ 		.max_brightness = 255,
+ 	};
+ 
+-	return devm_backlight_device_register(dev, dev_name(dev), dev, ctx,
++	return devm_backlight_device_register(dev, "panel0-backlight", dev, ctx,
+ 					      &dwo_do0200fat07_bl_ops, &props);
+ }
+ 
+diff --git a/drivers/gpu/drm/panel/panel-samsung-ea8074.c b/drivers/gpu/drm/panel/panel-samsung-ea8074.c
+index c4ebd4c..ca3ccc0 100644
+--- a/drivers/gpu/drm/panel/panel-samsung-ea8074.c
++++ b/drivers/gpu/drm/panel/panel-samsung-ea8074.c
+@@ -368,7 +368,7 @@ samsung_ea8074_create_backlight(struct samsung_ea8074 *ctx)
+ 		.max_brightness = 1023,
+ 	};
+ 
+-	return devm_backlight_device_register(dev, dev_name(dev), dev, ctx,
++	return devm_backlight_device_register(dev, "panel0-backlight", dev, ctx,
+ 					      &samsung_ea8074_bl_ops, &props);
+ }
+ 
+-- 
+2.56.1
+

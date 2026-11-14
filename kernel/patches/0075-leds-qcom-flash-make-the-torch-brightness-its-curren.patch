@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Adeeb Shihadeh <adeeb@comma.ai>
+Date: Mon, 21 Dec 2026 15:40:03 -0800
+Subject: [PATCH] leds: qcom-flash: make the torch brightness its current
+ in mA
+
+As in the downstream driver, whose scale openpilot writes.
+---
+ drivers/leds/flash/leds-qcom-flash.c | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/leds/flash/leds-qcom-flash.c b/drivers/leds/flash/leds-qcom-flash.c
+index b03a683..c0c31c7 100644
+--- a/drivers/leds/flash/leds-qcom-flash.c
++++ b/drivers/leds/flash/leds-qcom-flash.c
+@@ -586,7 +586,7 @@ static int qcom_flash_led_brightness_set(struct led_classdev *led_cdev,
+ {
+ 	struct led_classdev_flash *fled_cdev = lcdev_to_flcdev(led_cdev);
+ 	struct qcom_flash_led *led = flcdev_to_qcom_fled(fled_cdev);
+-	u32 current_ma = brightness * led->max_torch_current_ma / LED_FULL;
++	u32 current_ma = brightness * led->max_torch_current_ma / led_cdev->max_brightness;
+ 	bool enable = !!brightness;
+ 	int rc;
+ 
+@@ -654,7 +654,7 @@ qcom_flash_intensity_to_led_brightness(struct v4l2_flash *v4l2_flash, s32 intens
+ 	if (!current_ma)
+ 		return LED_OFF;
+ 
+-	return (current_ma * LED_FULL) / led->max_torch_current_ma;
++	return (current_ma * fled_cdev->led_cdev.max_brightness) / led->max_torch_current_ma;
+ }
+ 
+ static s32 qcom_flash_brightness_to_led_intensity(struct v4l2_flash *v4l2_flash,
+@@ -663,7 +663,8 @@ static s32 qcom_flash_brightness_to_led_intensity(struct v4l2_flash *v4l2_flash,
+ 	struct led_classdev_flash *fled_cdev = v4l2_flash->fled_cdev;
+ 	struct qcom_flash_led *led = flcdev_to_qcom_fled(fled_cdev);
+ 
+-	return (brightness * led->max_torch_current_ma * UA_PER_MA) / LED_FULL;
++	return (brightness * led->max_torch_current_ma * UA_PER_MA) /
++		fled_cdev->led_cdev.max_brightness;
+ }
+ 
+ static const struct v4l2_flash_ops qcom_v4l2_flash_ops = {
+@@ -771,6 +772,7 @@ static int qcom_flash_register_led_device(struct device *dev,
+ 
+ 	current_ua = min_t(u32, current_ua, TORCH_CURRENT_MAX_UA * led->chan_count);
+ 	led->max_torch_current_ma = current_ua / UA_PER_MA;
++	flash->led_cdev.max_brightness = led->max_torch_current_ma;
+ 
+ 	torch_clamp = (current_ua / led->chan_count) / TORCH_IRES_UA;
+ 	if (torch_clamp != 0)
+-- 
+2.56.1
+
