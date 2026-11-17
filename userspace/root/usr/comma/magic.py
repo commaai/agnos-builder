@@ -2,8 +2,6 @@
 import os, socket, struct, threading, time
 from array import array
 
-import pyray as rl
-
 SOCK_PATH = "/tmp/drmfd.sock"
 DRM_DEVICE = "/dev/dri/card0"
 BACKGROUND = "/usr/comma/bg.png"
@@ -94,6 +92,10 @@ def main():
   server.bind(SOCK_PATH)
   server.settimeout(0.1)
   server.listen(1)
+
+  # importing pyray takes ~0.3 s, so clients can connect before it
+  global rl
+  import pyray as rl
 
   while True:
     try:
