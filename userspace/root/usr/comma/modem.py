@@ -268,6 +268,7 @@ class Doorbell:
 
   def close(self):
     if self._fd >= 0:
+      self._buf = b""  # not a failed open's ERROR
       try:
         self._cmd("AT+QSSLCLOSE=1", timeout=10)
         self._cmd('AT+QURCCFG="urcport","usbat"')
@@ -278,12 +279,13 @@ class Doorbell:
 
   def wait(self, timeout: float):
     """Waits up to timeout for athena."""
-    if self._fd < 0 or not select.select([self._fd], [], [], timeout)[0]:
-      if self._fd < 0:
-        time.sleep(timeout)
+    if self._fd < 0:
+      time.sleep(timeout)
       return
-    self._buf = (self._buf + os.read(self._fd, 4096))[-4096:]
-    self._heard = time.monotonic()
+    if select.select([self._fd], [], [], timeout)[0]:
+      self._buf = (self._buf + os.read(self._fd, 4096))[-4096:]
+      self._heard = time.monotonic()
+    # what's already in _buf too: the first hb can come in with SEND OK
     if b'+QSSLURC: "closed"' in self._buf:
       logging.info("doorbell closed by athena")
       self._fail()
@@ -291,7 +293,7 @@ class Doorbell:
       self.open = self.HB in self._buf
       if self.open:
         logging.info(f"doorbell open to {urlsplit(self.param).hostname}")
-        self._buf = b""
+        self._buf = self._buf.rsplit(self.HB, 1)[1]  # a ring may follow
     elif self.RING in self._buf:
       self.rings += 1
       logging.info(f"doorbell rang ({self.rings})")
