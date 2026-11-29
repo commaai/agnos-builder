@@ -439,6 +439,11 @@ class Modem:
     cid = [[f.strip('"') for f in ln.split(",")[1:3]] for ln in contexts if ln.startswith(f"+CGDCONT: {DIAL_CID},")]
     if cid != [["IP", self._apn]]:  # IPv4 only: nothing here handles IPv6 on wwan0
       stale.append(f'AT+CGDCONT={DIAL_CID},"IP","{self._apn}"')  # blank lets the carrier supply one via PCO
+    # qcautoconnect only dials if auto-connect names our context: an EG916 left on "3,0" stays registered without data.
+    # Takes effect at once and is kept across resets. The EG25 doesn't have it and dials anyway
+    if (ctl := self._atv("AT+QNETDEVCTL?", "+QNETDEVCTL:")) is not None and ctl.split(",")[:2] != ["3", str(DIAL_CID)]:
+      logging.warning(f"auto-connect was '{ctl}', setting it to CID {DIAL_CID}")
+      self._at(f"AT+QNETDEVCTL=3,{DIAL_CID},0")  # no URCs: each one wakes the link
     if modem_version.startswith("EG25"):
       self._configure_eg25()
     self._at("AT+QSCLK=1")  # the modem sleeps when its USB link does
