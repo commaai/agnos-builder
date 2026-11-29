@@ -277,25 +277,26 @@ class Modem:
         return False
       if v.split(",")[-1].strip() != value:
         stale.append(f"AT+QCFG={key},{value}")
-    if not (cgdcont := [ln for ln in self._at("AT+CGDCONT?") if ln.startswith(f"+CGDCONT: {DIAL_CID},")]):
+    if not (contexts := [ln for ln in self._at("AT+CGDCONT?") if ln.startswith("+CGDCONT:")]):
       logging.warning("modem not ready, retrying")
       return False
-    if cgdcont[0].split(",")[2].strip('"') != self._apn:
+    cid = [[f.strip('"') for f in ln.split(",")[1:3]] for ln in contexts if ln.startswith(f"+CGDCONT: {DIAL_CID},")]
+    if cid != [["IP", self._apn]]:  # IPv4 only: nothing here handles IPv6 on wwan0
       stale.append(f'AT+CGDCONT={DIAL_CID},"IP","{self._apn}"')  # blank lets the carrier supply one via PCO
     if modem_version.startswith("EG25"):
       self._configure_eg25()
-    if not stale or stale == self._reset_for:
+    if set(stale) <= set(self._reset_for):  # what's left didn't take with the last reset
       if stale:
         logging.warning(f"{stale} didn't take, going on without")
       self._reset_for = stale
       return True
-    self._reset_for = stale
     for c in stale:
       self._at(c)
     logging.warning(f"{stale}, resetting the modem to take them")
     self._at("AT+CFUN=1,1")
     for _ in range(100):  # until it's gone, or init would talk to the old one
       if not os.path.exists(AT_PORT):
+        self._reset_for = stale  # only a reset that happened counts
         break
       time.sleep(0.1)
     return False
