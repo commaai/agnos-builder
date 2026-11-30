@@ -1,12 +1,8 @@
 #!/usr/bin/python3
-import argparse
-from contextlib import ExitStack
 import fcntl
 import os
-from pathlib import Path
 import struct
 import sys
-import uuid
 import zlib
 
 
@@ -49,8 +45,9 @@ TYPES = {
 
 
 class GPT:
-  def __init__(self, stack, path, writable=False, sector_size=None):
-    self.f = stack.enter_context(open(path, 'r+b' if writable else 'rb', buffering=0))
+  def __init__(self, files, path, writable=False, sector_size=None):
+    self.f = open(path, 'r+b' if writable else 'rb', buffering=0)
+    files.append(self.f)
     fcntl.flock(self.f, fcntl.LOCK_EX if writable else fcntl.LOCK_SH)
     if sector_size is None:
       sector_size = struct.unpack('I', fcntl.ioctl(self.f, 0x1268, bytes(4)))[0]  # BLKSSZGET
@@ -140,6 +137,7 @@ class GPT:
     flags = struct.unpack_from('<Q', self.entries, offset + 48)[0]
     struct.pack_into('<Q', self.entries, offset + 48, (flags & ~clear) | set_bits)
     if guid is not None:
+      import uuid  # only set_active changes type GUIDs; keep it off the boot path
       self.entries[offset:offset + 16] = uuid.UUID(guid).bytes_le
 
   def write_copy(self, lba):
@@ -169,18 +167,21 @@ class GPT:
 
 
 def boot_slot():
-  for arg in Path('/proc/cmdline').read_text().split():
+  with open('/proc/cmdline') as f:
+    cmdline = f.read().split()
+  for arg in cmdline:
     if arg in ('androidboot.slot_suffix=_a', 'androidboot.slot_suffix=_b'):
       return arg[-1]
   raise ValueError('no boot slot in kernel command line')
 
 
-def open_ufs_sg(stack):
+def open_ufs_sg(files):
   # UFS_IOCTL_QUERY: u32 opcode, u8 idn, padding, u16 size, u32 value.
   # https://github.com/commaai/agnos-kernel-sdm845/blob/8b0e4d289b246a5cc1b0484b25a3f9f8d4772544/include/uapi/scsi/ufs/ioctl.h
   # Use the stable UFS LUN node.
-  sg, = Path('/sys/class/block/sdb/device/scsi_generic').iterdir()
-  f = stack.enter_context(open(f'/dev/{sg.name}', 'r+b', buffering=0))
+  sg, = os.listdir('/sys/class/block/sdb/device/scsi_generic')
+  f = open(f'/dev/{sg}', 'r+b', buffering=0)
+  files.append(f)
   return f
 
 
@@ -191,9 +192,11 @@ def query_lun(f, value=None):
 
 
 def change_slot(command, slot):
-  with ExitStack() as stack:
+  # contextlib.ExitStack would add ~8 ms of imports to every boot's set_success.
+  files = []
+  try:
     paths = DISKS if command == 'set_active' else ('/dev/sde',)
-    disks = [GPT(stack, path, writable=True) for path in paths]
+    disks = [GPT(files, path, writable=True) for path in paths]
     partitions = {}
     for disk in disks:
       for name in disk.partitions:
@@ -204,7 +207,7 @@ def change_slot(command, slot):
       if required not in partitions:
         raise ValueError(f'missing partition {required}')
     if command == 'set_active':
-      ufs = open_ufs_sg(stack)
+      ufs = open_ufs_sg(files)
       if query_lun(ufs) not in (1, 2):
         raise ValueError('invalid UFS boot LUN')
       other = 'b' if slot == 'a' else 'a'
@@ -231,9 +234,16 @@ def change_slot(command, slot):
         raise OSError('UFS boot LUN verification failed')
       # Existing AGNOS updaters use this text to recognize a completed swap.
       print(f'setting /dev/disk/by-partlabel/xbl_{slot} lun as boot lun')
+  finally:
+    for f in reversed(files):
+      f.close()
 
 
-def main():
+def parse_args(argv):
+  # Every boot runs these through sudo on the critical path; argparse alone is ~30 ms of that.
+  if argv in (['--boot_slot'], ['--set_success']):
+    return argv[0][2:], None
+  import argparse
   parser = argparse.ArgumentParser(description='Control AGNOS A/B boot slots.')
   group = parser.add_mutually_exclusive_group(required=True)
   group.add_argument('--boot_slot', action='store_true')
@@ -243,21 +253,30 @@ def main():
   # Keep the legacy version output for callers checking the abctl interface.
   group.add_argument('--version', action='version', version='Version: v1.0')
   parser.add_argument('--dbg', type=int, choices=(0, 1), default=0)
-  args = parser.parse_args()
+  args = parser.parse_args(argv)
+  if args.boot_slot:
+    return 'boot_slot', None
+  if args.set_success:
+    return 'set_success', None
+  if args.set_active is not None:
+    return 'set_active', args.set_active
+  return 'set_unbootable', args.set_unbootable
+
+
+def main():
+  command, value = parse_args(sys.argv[1:])
   try:
-    if args.boot_slot:
+    if command == 'boot_slot':
       print('_' + boot_slot())
-    elif args.set_success:
-      change_slot('set_success', boot_slot())
-    elif args.set_active is not None:
-      change_slot('set_active', 'ab'[args.set_active])
+    elif command == 'set_success':
+      change_slot(command, boot_slot())
     else:
-      change_slot('set_unbootable', 'ab'[args.set_unbootable])
+      change_slot(command, 'ab'[value])
   except (OSError, ValueError, KeyError) as e:
     print(f'abctl: {e}', file=sys.stderr)
     # Legacy updaters retry set_active using its output through check_output().
     # The shipped binary also exits 0 on failures; omit the success marker.
-    return 0 if args.set_active is not None else 1
+    return 0 if command == 'set_active' else 1
   return 0
 
 
