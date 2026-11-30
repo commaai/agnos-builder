@@ -50,3 +50,17 @@ systemctl mask systemd-hostnamed.service
 
 # Promote SSH sessions, leaving the listening daemon in the background.
 echo "session optional pam_exec.so /usr/comma/run_in_app_group.sh" >> /etc/pam.d/sshd
+
+# Generators run before systemd loads any unit. These never output anything here: no crypttab,
+# init.d scripts or rc.local, and /etc/netplan is on /data, which isn't mounted yet. fstab and getty
+# stay, and so do the debug and run generators, which act on systemd.mask=, systemd.debug_shell and
+# systemd.run= on the kernel command line.
+mkdir -p /etc/systemd/system-generators
+for g in netplan sshd-socket-generator systemd-cryptsetup-generator \
+    systemd-gpt-auto-generator systemd-hibernate-resume-generator systemd-integritysetup-generator \
+    systemd-rc-local-generator systemd-system-update-generator \
+    systemd-sysv-generator systemd-veritysetup-generator; do
+  ln -sfn /dev/null /etc/systemd/system-generators/$g
+done
+# No tmpfiles.d entry is under /dev, and boot.service waits for these
+systemctl mask systemd-tmpfiles-setup-dev-early.service systemd-tmpfiles-setup-dev.service
