@@ -201,8 +201,8 @@ class EcmSession:
     # no route to the modem's LAN: a Wi-Fi LAN may be on the same subnet
     for cmd in (["ip", "link", "set", self.IFACE, "up"],
                 ["ip", "addr", "add", f"{lan}.2/24", "dev", self.IFACE, "noprefixroute"],
-                ["ip", "route", "add", "default", "via", f"{lan}.1", "dev", self.IFACE, "onlink", "metric", "1000"],
-                ["ip", "route", "add", "default", "via", f"{lan}.1", "dev", self.IFACE, "onlink", "table", "1000"],
+                ["ip", "route", "replace", "default", "via", f"{lan}.1", "dev", self.IFACE, "onlink", "metric", "1000"],
+                ["ip", "route", "replace", "default", "via", f"{lan}.1", "dev", self.IFACE, "onlink", "table", "1000"],
                 ["ip", "rule", "add", "from", f"{lan}.2", "table", "1000"],
                 ["resolvectl", "dns", self.IFACE, *dns],
                 ["resolvectl", "default-route", self.IFACE, "yes"]):
