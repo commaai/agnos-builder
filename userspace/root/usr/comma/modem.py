@@ -469,6 +469,8 @@ class Modem:
     """Returns once the modem is gone, or init would talk to the old one. False if it didn't go"""
     self._at("AT+CFUN=1,1")
     self._seen_at = time.monotonic()
+    if self._silent_since:  # hung, it didn't hear that
+      self._power_on()
     for _ in range(100):
       if not os.path.exists(AT_PORT):
         return True
