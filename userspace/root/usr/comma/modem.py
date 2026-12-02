@@ -198,10 +198,12 @@ class EcmSession:
       subprocess.run(["sudo", "ip", "link", "set", netdev, "down"], capture_output=True)
       subprocess.run(["sudo", "ip", "link", "set", netdev, "name", self.IFACE], capture_output=True)
     self.cleanup()
-    # no route to the modem's LAN: a Wi-Fi LAN may be on the same subnet
+    # no route to the modem's LAN: a Wi-Fi LAN may be on the same subnet.
+    # the default route's metric is its own, so replace can't take over another interface's default:
+    # it comes after Wi-Fi (600) and a dev or rack usb0 (1000)
     for cmd in (["ip", "link", "set", self.IFACE, "up"],
                 ["ip", "addr", "add", f"{lan}.2/24", "dev", self.IFACE, "noprefixroute"],
-                ["ip", "route", "replace", "default", "via", f"{lan}.1", "dev", self.IFACE, "onlink", "metric", "1000"],
+                ["ip", "route", "replace", "default", "via", f"{lan}.1", "dev", self.IFACE, "onlink", "metric", "2000"],
                 ["ip", "route", "replace", "default", "via", f"{lan}.1", "dev", self.IFACE, "onlink", "table", "1000"],
                 ["ip", "rule", "add", "from", f"{lan}.2", "table", "1000"],
                 ["resolvectl", "dns", self.IFACE, *dns],
