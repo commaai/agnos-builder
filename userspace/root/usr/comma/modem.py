@@ -11,6 +11,7 @@
 import base64
 import fcntl
 import glob
+import gpiod
 import json
 import logging
 import os
@@ -35,10 +36,10 @@ logging.basicConfig(
   datefmt="%H:%M:%S",
 )
 
-# modem control GPIOs exported by boot.sh (RST_N and PWRKEY are active-high via inverter)
-LTE_RST_N = 50
-LTE_BOOT = 52
-LTE_PWRKEY = 116
+# modem control GPIOs, named in the board DT (RST_N and PWRKEY are active-high via inverter)
+LTE_RST_N = "LTE_RST_N"
+LTE_BOOT = "LTE_BOOT"
+LTE_PWRKEY = "LTE_PWRKEY"
 POWER_ON_TIMEOUT = 30.0
 
 # links to whichever ports answer AT, see _sync_ports
@@ -137,17 +138,27 @@ class State(Enum):
 STATE_WAIT = 1.0  # seconds to wait after each state handler returns
 
 
-def _gpio(pin: int, value: int):
-  with open(f"/sys/class/gpio/gpio{pin}/direction", "w") as f:
-    f.write("high" if value else "low")
+_gpio_lines: dict[str, gpiod.Line] = {}
 
 
-def _pulse(pin: int):
-  _gpio(pin, 1)
+def _gpio(name: str, value: int):
+  # held for the life of the process, so nothing else can take the line
+  line = _gpio_lines.get(name)
+  if line is None:
+    line = gpiod.find_line(name)
+    if line is None:
+      raise RuntimeError(f"no GPIO line {name}")
+    line.request(consumer="modem", type=gpiod.LINE_REQ_DIR_OUT, default_val=value)
+    _gpio_lines[name] = line
+  line.set_value(value)
+
+
+def _pulse(name: str):
+  _gpio(name, 1)
   try:
     time.sleep(1)
   finally:
-    _gpio(pin, 0)
+    _gpio(name, 0)
 
 
 def _modem_usb_present() -> bool:
