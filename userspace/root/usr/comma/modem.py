@@ -65,10 +65,6 @@ DIAL_CID = 1
 ECM_LAN = {"EG916": ("192.168.10", ["192.168.10.3", "192.168.10.4"]), "EG25": ("192.168.225", ["192.168.225.1"])}
 # while the link sleeps behind the doorbell, every AT exchange wakes it: poll the modem only this often
 SLEEP_POLL_INTERVAL = 120.0
-# without data this long, reset the modem: it won't retry by itself after a SIM it didn't see at boot or that came loose,
-# or a reject that latched (3GPP TS 24.301 5.5.1.2.5, like for a deactivated SIM). Doubles while that keeps happening,
-# so one with no SIM, no coverage or roaming off abroad resets hourly at most
-RESET_AFTER_MIN, RESET_AFTER_MAX = 300.0, 3600.0
 
 INITIAL_STATE: dict[str, object] = {
   "seconds_since_boot": 0,
@@ -201,8 +197,8 @@ class EcmSession:
     # no route to the modem's LAN: a Wi-Fi LAN may be on the same subnet
     for cmd in (["ip", "link", "set", self.IFACE, "up"],
                 ["ip", "addr", "add", f"{lan}.2/24", "dev", self.IFACE, "noprefixroute"],
-                ["ip", "route", "replace", "default", "via", f"{lan}.1", "dev", self.IFACE, "onlink", "metric", "1000"],
-                ["ip", "route", "replace", "default", "via", f"{lan}.1", "dev", self.IFACE, "onlink", "table", "1000"],
+                ["ip", "route", "add", "default", "via", f"{lan}.1", "dev", self.IFACE, "onlink", "metric", "1000"],
+                ["ip", "route", "add", "default", "via", f"{lan}.1", "dev", self.IFACE, "onlink", "table", "1000"],
                 ["ip", "rule", "add", "from", f"{lan}.2", "table", "1000"],
                 ["resolvectl", "dns", self.IFACE, *dns],
                 ["resolvectl", "default-route", self.IFACE, "yes"]):
@@ -345,8 +341,6 @@ class Modem:
     self._initializing = False  # see _at
     self._seen_at = 0.0
     self._next_poll = 0.0
-    self._offline_since: float | None = None
-    self._reset_after = RESET_AFTER_MIN
     self.running = True
     self.S = INITIAL_STATE.copy()
     self._doorbell = Doorbell()
@@ -445,11 +439,6 @@ class Modem:
     cid = [[f.strip('"') for f in ln.split(",")[1:3]] for ln in contexts if ln.startswith(f"+CGDCONT: {DIAL_CID},")]
     if cid != [["IP", self._apn]]:  # IPv4 only: nothing here handles IPv6 on wwan0
       stale.append(f'AT+CGDCONT={DIAL_CID},"IP","{self._apn}"')  # blank lets the carrier supply one via PCO
-    # qcautoconnect only dials if auto-connect names our context: an EG916 left on "3,0" stays registered without data.
-    # Takes effect at once and is kept across resets. The EG25 doesn't have it and dials anyway
-    if (ctl := self._atv("AT+QNETDEVCTL?", "+QNETDEVCTL:")) is not None and ctl.split(",")[:3] != ["3", str(DIAL_CID), "0"]:
-      logging.warning(f"auto-connect was '{ctl}', setting it to CID {DIAL_CID}")
-      self._at(f"AT+QNETDEVCTL=3,{DIAL_CID},0")  # no URCs: each one wakes the link
     if modem_version.startswith("EG25"):
       self._configure_eg25()
     self._at("AT+QSCLK=1")  # the modem sleeps when its USB link does
@@ -461,35 +450,14 @@ class Modem:
     for c in stale:
       self._at(c)
     logging.warning(f"{stale}, resetting the modem to take them")
-    if self._reset():
-      self._reset_for = stale  # only a reset that happened counts
-    return False
-
-  def _reset(self) -> bool:
-    """Returns once the modem is gone, or init would talk to the old one. False if it didn't go"""
     self._at("AT+CFUN=1,1")
     self._seen_at = time.monotonic()
-    if self._silent_since:  # hung, it didn't hear that
-      self._power_on()
-    for _ in range(100):
+    for _ in range(100):  # until it's gone, or init would talk to the old one
       if not os.path.exists(AT_PORT):
-        return True
+        self._reset_for = stale  # only a reset that happened counts
+        break
       time.sleep(0.1)
     return False
-
-  def _check_offline(self):
-    if self.S["connected"]:
-      self._offline_since, self._reset_after = None, RESET_AFTER_MIN
-    elif not os.path.exists(AT_PORT):  # booting, or gone: nothing to reset
-      self._offline_since = None
-    elif not self._offline_since:
-      self._offline_since = time.monotonic()
-    elif time.monotonic() - self._offline_since > self._reset_after:
-      logging.warning(f"no data for {self._reset_after:.0f} s, resetting the modem")
-      self._doorbell.update("")  # off its port before that goes
-      self._offline_since = None  # a reset that didn't take is retried after the same wait
-      if self._reset():
-        self._reset_after = min(self._reset_after * 2, RESET_AFTER_MAX)
 
   def _configure_eg25(self):
     cmds = [
@@ -598,7 +566,7 @@ class Modem:
 
   def _resting(self) -> bool:
     """The link sleeps behind the doorbell, and every AT exchange would wake it: poll once a SLEEP_POLL_INTERVAL."""
-    if self._doorbell.open and self.S["connected"] and time.monotonic() < self._next_poll:
+    if self._doorbell.open and time.monotonic() < self._next_poll:
       return True
     self._next_poll = time.monotonic() + SLEEP_POLL_INTERVAL
     return False
@@ -760,7 +728,6 @@ class Modem:
       try:
         prev = state
         state = self._do_connected() if state == State.CONNECTED else self._do_initializing()
-        self._check_offline()
         if state != prev:
           self._publish_state(state=state.value)
           logging.info(f"{prev.value} -> {state.value}")
