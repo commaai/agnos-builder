@@ -42,6 +42,7 @@ apt-get install --no-install-recommends -yq \
     openssh-client \
     openssh-server \
     openssl \
+    ppp \
     psmisc \
     rsync \
     strace \
