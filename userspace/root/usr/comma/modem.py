@@ -35,12 +35,6 @@ logging.basicConfig(
   datefmt="%H:%M:%S",
 )
 
-# modem control GPIOs exported by boot.sh (RST_N and PWRKEY are active-high via inverter)
-LTE_RST_N = 50
-LTE_BOOT = 52
-LTE_PWRKEY = 116
-POWER_ON_TIMEOUT = 30.0
-
 # links to whichever ports answer AT, see _sync_ports
 AT_PORT = "/dev/modem_at0"
 DOORBELL_PORT = "/dev/modem_at1"
@@ -131,30 +125,6 @@ class State(Enum):
 
 
 STATE_WAIT = 1.0  # seconds to wait after each state handler returns
-
-
-def _gpio(pin: int, value: int):
-  with open(f"/sys/class/gpio/gpio{pin}/direction", "w") as f:
-    f.write("high" if value else "low")
-
-
-def _pulse(pin: int):
-  _gpio(pin, 1)
-  try:
-    time.sleep(1)
-  finally:
-    _gpio(pin, 0)
-
-
-def _modem_usb_present() -> bool:
-  for p in glob.glob("/sys/bus/usb/devices/*/idVendor"):
-    try:
-      with open(p) as f:
-        if f.read().strip() == "2c7c":  # Quectel
-          return True
-    except OSError:
-      continue
-  return False
 
 
 def ecm_netdev() -> str:
@@ -339,7 +309,6 @@ class Modem:
     self._apn = ""  # blank = network-provided via PCO
     self._roaming_allowed = True
     self._initializing = False  # see _at
-    self._seen_at = 0.0
     self._next_poll = 0.0
     self.running = True
     self.S = INITIAL_STATE.copy()
@@ -451,7 +420,6 @@ class Modem:
       self._at(c)
     logging.warning(f"{stale}, resetting the modem to take them")
     self._at("AT+CFUN=1,1")
-    self._seen_at = time.monotonic()
     for _ in range(100):  # until it's gone, or init would talk to the old one
       if not os.path.exists(AT_PORT):
         self._reset_for = stale  # only a reset that happened counts
@@ -509,25 +477,9 @@ class Modem:
     logging.info(f"AT port {ports[1]}, doorbell port {ports[0]}")
     return True
 
-  def _power_on(self):
-    logging.info("powering on modem")
-    _gpio(LTE_BOOT, 0)  # regular boot mode
-    _pulse(LTE_RST_N)
-    if self.running:
-      _pulse(LTE_PWRKEY)
-    self._seen_at = time.monotonic()
-
-  def _power_off(self):
-    if _modem_usb_present():
-      logging.info("powering off modem")
-      _pulse(LTE_PWRKEY)
-
   def _do_initializing(self):
     if not glob.glob("/dev/ttyUSB*"):
-      if time.monotonic() - self._seen_at >= POWER_ON_TIMEOUT:
-        self._power_on()
       return State.INITIALIZING
-    self._seen_at = time.monotonic()
     self._initializing = True
     try:
       return self._initialize()
@@ -618,19 +570,14 @@ class Modem:
       logging.warning(f"iccid changed: {self.S['iccid']} -> {iccid}")
       return self._reconnect()
     self._poll()
-    if self._silent_since and time.monotonic() - self._silent_since > 60:  # hard-reset: the modem stuck
-      return self._reconnect(reset=True)
+    if self._silent_since and time.monotonic() - self._silent_since > 60:  # set it up again: the modem stuck
+      return self._reconnect()
     return State.CONNECTED
 
-  def _reconnect(self, reset: bool = False):
+  def _reconnect(self):
     logging.warning("reconnecting")
     self._stop_data()
-    self._silent_since = None
     self._publish_state(**INITIAL_STATE)
-    if reset:
-      self._power_on()
-    else:
-      self._seen_at = time.monotonic()
     return State.INITIALIZING
 
   def _poll_signal(self) -> dict:
@@ -722,7 +669,6 @@ class Modem:
     logging.info("starting")
     self._publish_state(state=State.INITIALIZING.value)
     self._data.kill()  # what a previous run left
-    self._power_on()
     state = State.INITIALIZING
     while self.running:
       try:
@@ -744,7 +690,6 @@ class Modem:
   def stop(self):
     self.running = False
     self._stop_data()
-    self._power_off()
     try:
       os.remove(STATE_PATH)
     except FileNotFoundError:

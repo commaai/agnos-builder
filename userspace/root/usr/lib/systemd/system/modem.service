@@ -1,8 +1,7 @@
 [Unit]
 Description=Cellular modem
-# a UP has no cellular modem
-ConditionPathExists=!/sys/firmware/devicetree/base/soc/spi@880000/can@1
-After=network.target
+Wants=lte.service
+After=lte.service network.target
 
 [Service]
 User=comma
