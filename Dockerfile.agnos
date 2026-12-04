@@ -73,7 +73,7 @@ COPY --from=agnos-compiler-adbd /tmp/agnos/adbd /usr/comma/adbd
 COPY --from=agnos-compiler-adbd /tmp/adbd-build/packages/modules/adb/NOTICE /usr/share/doc/adbd/NOTICE
 COPY --from=agnos-compiler-graphics /tmp/agnos/graphics/ /usr/lib/aarch64-linux-gnu/
 
-# modem.service runs the packaged modem.py (AT, data over the modem's USB Ethernet).
+# modem.service runs the packaged modem.py (AT + IPv4 PPP).
 # NetworkManager still requires libmm-glib0 for Wi-Fi/Ethernet operation.
 RUN apt-get update && \
     apt-get install -yq --no-install-recommends \
@@ -157,7 +157,7 @@ RUN /tmp/agnos/services.sh
 # Prefer ipv4 over ipv6
 RUN echo "precedence ::ffff:0:0/96 100" >> /etc/gai.conf
 
-# Block incoming cellular traffic on modem.py's interface.
+# Block incoming cellular traffic, including modem.py's PPP interface.
 # The SDM845 kernel supports xtables, not Ubuntu's default nftables backend.
 RUN update-alternatives --set iptables /usr/sbin/iptables-legacy && \
     update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy

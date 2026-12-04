@@ -8,7 +8,6 @@
 # The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 #
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-import base64
 import fcntl
 import glob
 import json
@@ -17,13 +16,14 @@ import os
 import select
 import signal
 import string
+import struct
 import subprocess
 import tempfile
 import termios
 import time
 
-from contextlib import ExitStack, contextmanager
-from urllib.parse import urlsplit
+from contextlib import contextmanager
+from ipaddress import IPv4Address, AddressValueError
 
 from enum import Enum
 
@@ -35,25 +35,21 @@ logging.basicConfig(
   datefmt="%H:%M:%S",
 )
 
-# modem control GPIOs exported by boot.sh (RST_N and PWRKEY are active-high via inverter)
-LTE_RST_N = 50
-LTE_BOOT = 52
-LTE_PWRKEY = 116
-POWER_ON_TIMEOUT = 30.0
-
 # links to whichever ports answer AT, see _sync_ports
 AT_PORT = "/dev/modem_at0"
-DOORBELL_PORT = "/dev/modem_at1"
+PPP_PORT = "/dev/modem_at1"
 STATE_PATH = "/dev/shm/modem"
 AT_LOCK = "/dev/shm/modem.lock"  # shared with LPA
 AT_INIT = [
-  "ATE0",          # disable command echo
-  "ATV1",          # verbose result codes
-  "AT+CMEE=1",     # numeric +CME ERROR codes on failures (per 3GPP 27.007)
-  "AT+CREG=0",     # no registration URCs: they carry the cell, which changes as the car moves, and each wakes the link
-  "AT+CGREG=0",
-  "AT+QSSLCLOSE=1",  # a doorbell left behind
+  "ATE0",       # disable command echo
+  "ATV1",       # verbose result codes (CONNECT/BUSY/NO CARRIER, not numeric)
+  "AT+CMEE=1",  # numeric +CME ERROR codes on failures (per 3GPP 27.007)
+  "ATX4",       # extended result codes: busy + dial tone detection, line speed in CONNECT
+  "AT&C1",      # DCD pin follows carrier state (V.250 default)
+  "AT+CREG=2",  # registration URCs include location info
+  "AT+CGREG=2", # GPRS registration URCs include location info
 ]
+CREG = {0: "not_registered", 1: "home", 2: "searching", 3: "denied", 4: "unknown", 5: "roaming"}
 # 3GPP TS 27.007 +COPS <AcT> -> network type
 NETWORK_TYPE = {0: "gsm", 1: "gsm", 3: "gsm", 8: "gsm",
                 2: "utran", 4: "utran", 5: "utran", 6: "utran",
@@ -61,15 +57,16 @@ NETWORK_TYPE = {0: "gsm", 1: "gsm", 3: "gsm", 8: "gsm",
                 11: "nr", 12: "nr", 13: "nr"}
 
 DIAL_CID = 1
-# the modem's LAN on its USB Ethernet, where it's .1 and we're .2, and its DNS relays there, by modem
-ECM_LAN = {"EG916": ("192.168.10", ["192.168.10.3", "192.168.10.4"]), "EG25": ("192.168.225", ["192.168.225.1"])}
-# while the link sleeps behind the doorbell, every AT exchange wakes it: poll the modem only this often
-SLEEP_POLL_INTERVAL = 120.0
-# without data this long, reset the modem: it won't retry by itself after a SIM it didn't see at boot or that came loose,
-# or a reject that latched (3GPP TS 24.301 5.5.1.2.5, like for a deactivated SIM). Doubles while that keeps happening,
-# so one with no SIM, no coverage or roaming off abroad resets hourly at most
-RESET_AFTER_MIN, RESET_AFTER_MAX = 300.0, 3600.0
 
+PPPD_CMD = [
+  "sudo", "pppd", PPP_PORT, "460800", "noauth", "nodetach", "noipdefault", "usepeerdns",
+  "nodefaultroute", "connect",
+  "/usr/sbin/chat -v ABORT 'NO CARRIER' ABORT 'NO DIALTONE' ABORT 'BUSY' " +
+  f"ABORT 'NO ANSWER' ABORT 'ERROR' TIMEOUT 5 '' AT OK ATD*99***{DIAL_CID}# CONNECT ''",
+  "lcp-echo-interval", "30", "lcp-echo-failure", "4", "mtu", "1500", "mru", "1500",
+  "novj", "novjccomp", "ipcp-accept-local", "ipcp-accept-remote", "nomagic",
+  "user", '""', "password", '""',
+]
 INITIAL_STATE: dict[str, object] = {
   "seconds_since_boot": 0,
   "state": "INITIALIZING",
@@ -77,7 +74,7 @@ INITIAL_STATE: dict[str, object] = {
   "iccid": "", "mcc_mnc": "", "imei": "", "modem_version": "",
   "signal_strength": 0, "signal_quality": 0,
   "network_type": "unknown", "operator": "", "band": "", "channel": 0,
-  "temperatures": [], "extra": "",
+  "registration": "unknown", "temperatures": [], "extra": "",
   "tx_bytes": 0, "rx_bytes": 0,
 }
 
@@ -131,227 +128,121 @@ def _answers_at(port: str, timeout: float = 0.3) -> bool:
 
 class State(Enum):
   INITIALIZING = "INITIALIZING"
+  SEARCHING = "SEARCHING"
+  CONNECTING = "CONNECTING"
   CONNECTED = "CONNECTED"
+  DISCONNECTING = "DISCONNECTING"
 
 
 STATE_WAIT = 1.0  # seconds to wait after each state handler returns
 
 
-def _gpio(pin: int, value: int):
-  with open(f"/sys/class/gpio/gpio{pin}/direction", "w") as f:
-    f.write("high" if value else "low")
-
-
-def _pulse(pin: int):
-  _gpio(pin, 1)
-  try:
-    time.sleep(1)
-  finally:
-    _gpio(pin, 0)
-
-
-def _modem_usb_present() -> bool:
-  for p in glob.glob("/sys/bus/usb/devices/*/idVendor"):
-    try:
-      with open(p) as f:
-        if f.read().strip() == "2c7c":  # Quectel
-          return True
-    except OSError:
-      continue
-  return False
-
-
-def ecm_netdev() -> str:
-  """The modem's USB Ethernet (cdc_ether) interface, or "" if it has none."""
-  for dev in glob.glob("/sys/class/net/*/device"):
-    try:
-      drv = os.path.basename(os.readlink(f"{dev}/driver"))
-      with open(f"{dev}/../idVendor") as f:
-        vendor = f.read().strip()
-    except OSError:
-      continue
-    if drv == "cdc_ether" and vendor == "2c7c":  # Quectel
-      return dev.split("/")[4]
-  return ""
-
-
-class EcmSession:
-  """Data over the modem's USB Ethernet (ECM). The modem keeps the call up by itself (qcautoconnect), NATs it to its
-  LAN and relays DNS there. The call survives the USB link suspending, so while the Doorbell is open the link
-  autosuspends and the modem sleeps with it (AT+QSCLK=1) while LTE stays up. A host TCP connection that gets downlink
-  data while the link sleeps is reset, so athenad only asks for the doorbell once it's disconnecting."""
-  IFACE = "wwan0"  # an unmanaged name for NetworkManager, and the one the cellular firewall rules (rules.v4) name
+class PPPSession:
+  """Owns pppd lifecycle, fail tracking, and PPP routing."""
+  MAX_FAILS = 3
 
   def __init__(self):
-    self._sleep: bool | None = None
+    self._proc: subprocess.Popen | None = None
+    self._fails = 0
+    self._peer = ""
 
-  def _power(self, attr: str, value: str):
-    path = f"/sys/class/net/{self.IFACE}/device/../power/{attr}"  # the modem's USB device
-    subprocess.run(["sudo", "tee", path], input=value, text=True, capture_output=True)
-
-  def start(self, lan: str, dns: list[str]) -> bool:
-    self._sleep = None
-    if not (netdev := ecm_netdev()):
-      logging.warning("no ECM interface, retrying")
-      return False
-    if netdev != self.IFACE:
-      subprocess.run(["sudo", "ip", "link", "set", netdev, "down"], capture_output=True)
-      subprocess.run(["sudo", "ip", "link", "set", netdev, "name", self.IFACE], capture_output=True)
-    self.cleanup()
-    # no route to the modem's LAN: a Wi-Fi LAN may be on the same subnet.
-    # the default route's metric is its own, so replace can't take over another interface's default:
-    # it comes after Wi-Fi (600) and a dev or rack usb0 (1000)
-    for cmd in (["ip", "link", "set", self.IFACE, "up"],
-                ["ip", "addr", "add", f"{lan}.2/24", "dev", self.IFACE, "noprefixroute"],
-                ["ip", "route", "replace", "default", "via", f"{lan}.1", "dev", self.IFACE, "onlink", "metric", "2000"],
-                ["ip", "route", "replace", "default", "via", f"{lan}.1", "dev", self.IFACE, "onlink", "table", "1000"],
-                ["ip", "rule", "add", "from", f"{lan}.2", "table", "1000"],
-                ["resolvectl", "dns", self.IFACE, *dns],
-                ["resolvectl", "default-route", self.IFACE, "yes"]):
-      if (r := subprocess.run(["sudo", *cmd], capture_output=True, text=True)).returncode != 0:
-        logging.warning(f"{' '.join(cmd)} failed: {r.stderr.strip()}")
-    self._power("autosuspend_delay_ms", "4000")  # after the last packet, for answers to come back
-    logging.info(f"data on {self.IFACE} {lan}.2, DNS {dns}")
-    return self.present()
-
-  def present(self) -> bool:
-    return os.path.exists(f"/sys/class/net/{self.IFACE}")
+  def start(self):
+    self._proc = subprocess.Popen(PPPD_CMD, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    self._peer = ""
+    logging.info(f"PPP dialing CID {DIAL_CID}")
 
   def kill(self):
-    if self.present():
-      self._power("control", "on")
-      subprocess.run(["sudo", "ip", "link", "set", self.IFACE, "down"], capture_output=True)
-    self.cleanup()
+    subprocess.run(["sudo", "killall", "-9", "pppd"], capture_output=True)
+    self._peer = ""
 
-  def cleanup(self):
-    subprocess.run(["sudo", "ip", "-4", "addr", "flush", "dev", self.IFACE], capture_output=True)
+  @staticmethod
+  def reset_data_port():
+    """Drop DTR on PPP_PORT so the modem terminates any stuck PPP session."""
+    try:
+      with _serial_port(PPP_PORT, 460800) as fd:
+        dtr = struct.pack("I", termios.TIOCM_DTR)
+        fcntl.ioctl(fd, termios.TIOCMBIC, dtr)
+        time.sleep(0.2)
+        fcntl.ioctl(fd, termios.TIOCMBIS, dtr)
+    except Exception as e:
+      logging.warning(f"data port reset failed: {e}")
+
+  def has_exited(self) -> bool:
+    return self._proc is not None and self._proc.poll() is not None
+
+  def reset_fail_counter(self):
+    self._fails = 0
+
+  def record_fail(self) -> bool:
+    """Bump fail counter; return True if at the give-up limit."""
+    self._fails += 1
+    return self._fails >= self.MAX_FAILS
+
+  @property
+  def fails(self) -> int:
+    return self._fails
+
+  def maybe_install_routes(self, ip: str, peer: str) -> bool:
+    """Install routes if peer changed; kill the session on failure so the state machine reconnects."""
+    if not peer or peer == self._peer:
+      return False
+    try:
+      IPv4Address(ip)
+      IPv4Address(peer)
+    except AddressValueError:
+      logging.warning(f"refusing route install with non-IPv4 ip={ip!r} peer={peer!r}")
+      self.kill()
+      return False
+    self.cleanup_routes()
+    cmds = [
+      ["sudo", "ip", "route", "add", "default", "via", peer, "dev", "ppp0", "metric", "1000"],
+      ["sudo", "ip", "route", "add", "default", "via", peer, "dev", "ppp0", "table", "1000"],
+      ["sudo", "ip", "rule", "add", "from", ip, "table", "1000"],
+    ]
+    for cmd in cmds:
+      r = subprocess.run(cmd, capture_output=True, text=True)
+      if r.returncode != 0:
+        logging.warning(f"route install failed ({' '.join(cmd[1:])}): {r.stderr.strip()}")
+        self.cleanup_routes()
+        self.kill()
+        return False
+    logging.info(f"route set up for {ip} via {peer}")
+    self._peer = peer
+    return True
+
+  def maybe_install_dns(self, dns_servers: list[str]) -> bool:
+    """Register DNS servers with systemd-resolved; kill the session on failure to force a retry."""
+    if not dns_servers:
+      return False
+    for cmd in (["sudo", "resolvectl", "dns", "ppp0", *dns_servers],
+                ["sudo", "resolvectl", "default-route", "ppp0", "yes"]):
+      r = subprocess.run(cmd, capture_output=True, text=True)
+      if r.returncode != 0:
+        logging.warning(f"resolvectl failed ({' '.join(cmd[1:])}): {r.stderr.strip()}")
+        self.kill()
+        return False
+    logging.info(f"resolvectl: ppp0 DNS = {dns_servers}")
+    return True
+
+  @staticmethod
+  def cleanup_routes():
+    subprocess.run(["sudo", "ip", "route", "del", "default", "dev", "ppp0"], capture_output=True)
     subprocess.run(["sudo", "ip", "route", "flush", "table", "1000"], capture_output=True)
     # rules don't have a flush; delete until none remain
     while subprocess.run(["sudo", "ip", "rule", "del", "table", "1000"], capture_output=True).returncode == 0:
       pass
-    subprocess.run(["sudo", "resolvectl", "revert", self.IFACE], capture_output=True)
-
-  def sleep(self, sleep: bool):
-    if sleep != self._sleep:
-      self._power("control", "auto" if sleep else "on")
-      self._sleep = sleep
-
-
-class Doorbell:
-  """A websocket athena rings to wake the device while its modem sleeps, held open while athenad asks for it with
-  ModemDoorbell (`<url> <jwt>`). It's on the modem's own TLS stack (AT+QSSL*), on its second AT port,
-  in direct push mode: what athena sends comes in a URC, and a URC wakes the sleeping link. athena sends `hb` on
-  connect and every 90 s, and `ring` when it wants the device, counted in doorbell_rings. A ring too many only costs
-  athenad a reconnect."""
-  HB, RING = b"\x81\x02hb", b"\x81\x04ring"  # unmasked websocket text frames
-  SILENCE = 200.0  # without a heartbeat, then the connection is dead
-  RETRY = 60.0
-
-  def __init__(self):
-    self.param = ""
-    self.open = False  # athena answered, so the link can sleep
-    self.rings = 0
-    self._port = ExitStack()
-    self._fd = -1
-    self._buf = b""
-    self._heard = self._retry_at = 0.0
-
-  def update(self, param: str):
-    """Opens, keeps open, or closes the doorbell for param."""
-    if param != self.param:
-      self.close()
-      self.param = param
-    elif self._fd >= 0 and time.monotonic() - self._heard > self.SILENCE:
-      logging.info("doorbell: athena went quiet")
-      self._fail()
-    elif param and self._fd < 0 and time.monotonic() > self._retry_at:
-      try:
-        self._open(param)
-      except Exception as e:
-        logging.info(f"doorbell: {e!r}")
-        self._fail()
-
-  def _fail(self):
-    self.close()
-    self._retry_at = time.monotonic() + self.RETRY
-
-  def _cmd(self, cmd: str, done: bytes = b"OK\r\n", timeout: float = 5.0):
-    if cmd:
-      os.write(self._fd, (cmd + "\r").encode())
-    deadline = time.monotonic() + timeout
-    while done not in self._buf:
-      if b"ERROR" in self._buf or time.monotonic() > deadline:
-        raise RuntimeError(f"{cmd or done!r}: {self._buf!r}")
-      if select.select([self._fd], [], [], 0.2)[0]:
-        self._buf += os.read(self._fd, 4096)
-    self._buf = self._buf.split(done, 1)[1]
-
-  def _open(self, param: str):
-    url, _, jwt = param.partition(" ")
-    u = urlsplit(url)
-    self._fd = self._port.enter_context(_serial_port(DOORBELL_PORT, 460800, os.O_NONBLOCK))
-    for cmd in ("ATE0", 'AT+QURCCFG="urcport","usbmodem"', 'AT+QSSLCFG="seclevel",1,0', 'AT+QSSLCFG="sni",1,1',
-                "AT+QSSLCLOSE=1"):
-      self._cmd(cmd)
-    self._cmd(f'AT+QSSLOPEN=1,1,1,"{u.hostname}",{u.port or 443},1', b"+QSSLOPEN: 1,0\r\n", 30)
-    request = (f"GET {u.path} HTTP/1.1\r\nHost: {u.hostname}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-               f"Sec-WebSocket-Key: {base64.b64encode(os.urandom(16)).decode()}\r\nSec-WebSocket-Version: 13\r\n"
-               f"Cookie: jwt={jwt}\r\n\r\n").encode()
-    self._cmd(f"AT+QSSLSEND=1,{len(request)}", b">")
-    os.write(self._fd, request)
-    self._cmd("", b"SEND OK\r\n", 10)
-    self._heard = time.monotonic()
-
-  def close(self):
-    if self._fd >= 0:
-      self._buf = b""  # not a failed open's ERROR
-      try:
-        self._cmd("AT+QSSLCLOSE=1", timeout=10)
-        self._cmd('AT+QURCCFG="urcport","usbat"')
-      except Exception as e:
-        logging.info(f"doorbell close: {e!r}")
-      self._port.close()
-    self._fd, self._buf, self.open = -1, b"", False
-
-  def wait(self, timeout: float):
-    """Waits up to timeout for athena."""
-    if self._fd < 0:
-      time.sleep(timeout)
-      return
-    if select.select([self._fd], [], [], timeout)[0]:
-      self._buf = (self._buf + os.read(self._fd, 4096))[-4096:]
-      self._heard = time.monotonic()
-    # what's already in _buf too: the first hb can come in with SEND OK
-    if b'+QSSLURC: "closed"' in self._buf:
-      logging.info("doorbell closed by athena")
-      self._fail()
-    elif not self.open:
-      self.open = self.HB in self._buf
-      if self.open:
-        logging.info(f"doorbell open to {urlsplit(self.param).hostname}")
-        self._buf = self._buf.rsplit(self.HB, 1)[1]  # a ring may follow
-    elif self.RING in self._buf:
-      self.rings += 1
-      logging.info(f"doorbell rang ({self.rings})")
-      self._buf = self._buf.rsplit(self.RING, 1)[1]
-    self._buf = self._buf[-64:]  # what may be the start of the next frame or URC
+    subprocess.run(["sudo", "resolvectl", "revert", "ppp0"], capture_output=True)
 
 
 class Modem:
   def __init__(self):
-    self._data = EcmSession()
-    self._reset_for: list[str] = []  # what the last reset was for
-    self._silent_since: float | None = None  # the modem stopped answering AT, see _at
+    self._ppp = PPPSession()
+    self._sim_change = False
     self._apn = ""  # blank = network-provided via PCO
     self._roaming_allowed = True
     self._initializing = False  # see _at
-    self._seen_at = 0.0
-    self._next_poll = 0.0
-    self._offline_since: float | None = None
-    self._reset_after = RESET_AFTER_MIN
     self.running = True
     self.S = INITIAL_STATE.copy()
-    self._doorbell = Doorbell()
 
   @staticmethod
   def _read_param(key):
@@ -360,6 +251,17 @@ class Modem:
         return f.read().strip()
     except FileNotFoundError:
       return ""
+
+  @staticmethod
+  def _parse_reg(v: str) -> str:
+    try:
+      return CREG.get(int(v.split(",")[1].strip('"')), "unknown")
+    except (ValueError, IndexError):
+      return "unknown"
+
+  @staticmethod
+  def _has_modem_manager() -> bool:
+    return os.path.isfile("/lib/systemd/system/ModemManager.service")
 
   def _is_roaming_allowed(self) -> bool:
     if self.S["iccid"].startswith(WEBBING_ICCID_PREFIX):
@@ -382,7 +284,6 @@ class Modem:
       fcntl.flock(fd, fcntl.LOCK_EX if self._initializing else fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
       os.close(fd)
-      self._silent_since = None  # someone else is talking to it
       return []
     try:
       with _serial_port(AT_PORT, 9600) as serial_fd:
@@ -403,14 +304,8 @@ class Modem:
           if line == "ERROR" or line.startswith("+CME ERROR"):
             raise RuntimeError(line)
           lines.append(line)
-        self._silent_since = None
         return lines
-    except RuntimeError as e:
-      self._silent_since = None
-      logging.info(f"AT {cmd} failed: {e}")
-      return []
-    except (TimeoutError, OSError) as e:
-      self._silent_since = self._silent_since or time.monotonic()
+    except (RuntimeError, TimeoutError, OSError) as e:
       logging.info(f"AT {cmd} failed: {e}")
       return []
     finally:
@@ -430,70 +325,9 @@ class Modem:
     r = self._at("AT+CGMI")
     return bool(r) and not r[0].startswith("AT")
 
-  def _setup_data(self, modem_version: str) -> bool:
-    """The modem brings data up by itself, on its USB Ethernet. Returns False if it isn't ready or that took a reset."""
-    want = {'"usbnet"': "1", '"qcautoconnect"': "1",
-            '"roamservice"': "2" if self._roaming_allowed else "1"}  # data while roaming, or not
-    stale = []
-    for key, value in want.items():
-      if (v := self._atv(f"AT+QCFG={key}", "+QCFG:")) is None:
-        logging.warning("modem not ready, retrying")  # errors for a few seconds after it boots
-        return False
-      if v.split(",")[-1].strip() != value:
-        stale.append(f"AT+QCFG={key},{value}")
-    if not (contexts := [ln for ln in self._at("AT+CGDCONT?") if ln.startswith("+CGDCONT:")]):
-      logging.warning("modem not ready, retrying")
-      return False
-    cid = [[f.strip('"') for f in ln.split(",")[1:3]] for ln in contexts if ln.startswith(f"+CGDCONT: {DIAL_CID},")]
-    if cid != [["IP", self._apn]]:  # IPv4 only: nothing here handles IPv6 on wwan0
-      stale.append(f'AT+CGDCONT={DIAL_CID},"IP","{self._apn}"')  # blank lets the carrier supply one via PCO
-    # qcautoconnect only dials if auto-connect names our context: an EG916 left on "3,0" stays registered without data.
-    # Takes effect at once and is kept across resets. The EG25 doesn't have it and dials anyway
-    if (ctl := self._atv("AT+QNETDEVCTL?", "+QNETDEVCTL:")) is not None and ctl.split(",")[:3] != ["3", str(DIAL_CID), "0"]:
-      logging.warning(f"auto-connect was '{ctl}', setting it to CID {DIAL_CID}")
-      self._at(f"AT+QNETDEVCTL=3,{DIAL_CID},0")  # no URCs: each one wakes the link
-    if modem_version.startswith("EG25"):
-      self._configure_eg25()
-    self._at("AT+QSCLK=1")  # the modem sleeps when its USB link does
-    if set(stale) <= set(self._reset_for):  # what's left didn't take with the last reset
-      if stale:
-        logging.warning(f"{stale} didn't take, going on without")
-      self._reset_for = stale
-      return True
-    for c in stale:
-      self._at(c)
-    logging.warning(f"{stale}, resetting the modem to take them")
-    if self._reset():
-      self._reset_for = stale  # only a reset that happened counts
-    return False
-
-  def _reset(self) -> bool:
-    """Returns once the modem is gone, or init would talk to the old one. False if it didn't go"""
-    self._at("AT+CFUN=1,1")
-    self._seen_at = time.monotonic()
-    if self._silent_since:  # hung, it didn't hear that
-      self._power_on()
-    for _ in range(100):
-      if not os.path.exists(AT_PORT):
-        return True
-      time.sleep(0.1)
-    return False
-
-  def _check_offline(self):
-    if self.S["connected"]:
-      self._offline_since, self._reset_after = None, RESET_AFTER_MIN
-    elif not os.path.exists(AT_PORT):  # booting, or gone: nothing to reset
-      self._offline_since = None
-    elif not self._offline_since:
-      self._offline_since = time.monotonic()
-    elif time.monotonic() - self._offline_since > self._reset_after:
-      logging.warning(f"no data for {self._reset_after:.0f} s, resetting the modem")
-      self._doorbell.update("")  # off its port before that goes
-      self._offline_since = None  # a reset that didn't take is retried after the same wait
-      if self._reset():
-        self._reset_after = min(self._reset_after * 2, RESET_AFTER_MAX)
-
-  def _configure_eg25(self):
+  def _configure_modem(self, modem_version: str):
+    if not modem_version.startswith("EG25"):
+      return
     cmds = [
       # clear initial EPS bearer APN (some carriers reject the default)
       'AT+CGDCONT=0,"IP",""',
@@ -538,30 +372,14 @@ class Modem:
       logging.warning(f"found AT ports {ports} in {ttys}, retrying")
       return False
 
-    for link, tty in zip((AT_PORT, DOORBELL_PORT), reversed(ports)):
+    for link, tty in zip((AT_PORT, PPP_PORT), reversed(ports)):
       subprocess.run(["sudo", "ln", "-sfn", os.path.basename(tty), link], capture_output=True)
-    logging.info(f"AT port {ports[1]}, doorbell port {ports[0]}")
+    logging.info(f"AT port {ports[1]}, PPP port {ports[0]}")
     return True
-
-  def _power_on(self):
-    logging.info("powering on modem")
-    _gpio(LTE_BOOT, 0)  # regular boot mode
-    _pulse(LTE_RST_N)
-    if self.running:
-      _pulse(LTE_PWRKEY)
-    self._seen_at = time.monotonic()
-
-  def _power_off(self):
-    if _modem_usb_present():
-      logging.info("powering off modem")
-      _pulse(LTE_PWRKEY)
 
   def _do_initializing(self):
     if not glob.glob("/dev/ttyUSB*"):
-      if time.monotonic() - self._seen_at >= POWER_ON_TIMEOUT:
-        self._power_on()
       return State.INITIALIZING
-    self._seen_at = time.monotonic()
     self._initializing = True
     try:
       return self._initialize()
@@ -570,6 +388,8 @@ class Modem:
 
   def _initialize(self):
     logging.info("port found, initializing")
+    self._ppp.kill()
+    self._ppp.cleanup_routes()
 
     if not self._sync_ports():
       return State.INITIALIZING
@@ -583,31 +403,18 @@ class Modem:
       logging.warning(f"identity read incomplete: {identity}, retrying")
       return State.INITIALIZING
 
-    if not (lan := next((v for k, v in ECM_LAN.items() if identity["modem_version"].startswith(k)), None)):
-      logging.warning(f"unknown modem {identity['modem_version']}, retrying")
-      return State.INITIALIZING
+    self._configure_modem(identity["modem_version"])
+
     self.S.update(identity)
     self._apn = self._read_param("GsmApn")
     self._roaming_allowed = self._is_roaming_allowed()
-    if not self._setup_data(identity["modem_version"]):
-      return State.INITIALIZING
-    self._at('AT+QURCCFG="urcport","usbat"')  # the doorbell moves URCs to its port while it's open: back, if it didn't close
-    logging.info(f"APN '{self._apn or '(network-provided)'}', roaming={'on' if self._roaming_allowed else 'off'}")
-    if not self._data.start(*lan):
-      return State.INITIALIZING
-    self._publish_state()
-    return State.CONNECTED
+    # blank APN lets the carrier supply one via PCO
+    self._at(f'AT+CGDCONT={DIAL_CID},"IP","{self._apn}"')
+    logging.info(f"APN '{self._apn or '(network-provided)'}' written to CID {DIAL_CID}, roaming={'on' if self._roaming_allowed else 'off'}")
 
-  def _resting(self) -> bool:
-    """The link sleeps behind the doorbell, and every AT exchange would wake it: poll once a SLEEP_POLL_INTERVAL."""
-    if self._doorbell.open and self.S["connected"] and time.monotonic() < self._next_poll:
-      return True
-    self._next_poll = time.monotonic() + SLEEP_POLL_INTERVAL
-    return False
-
-  def _stop_data(self):
-    self._doorbell.update("")  # off its port before anything probes it
-    self._data.kill()
+    self._sim_change = False  # clear since we just re-read identity with the new SIM
+    self._publish_state(**identity)
+    return State.SEARCHING
 
   def _read_identity(self):
     def first_line(cmd):
@@ -630,6 +437,59 @@ class Modem:
     logging.info(f"imei={imei} iccid={iccid} mcc_mnc={mcc_mnc} ver={modem_version}")
     return {"imei": imei, "iccid": iccid, "mcc_mnc": mcc_mnc, "modem_version": modem_version}
 
+  def _do_searching(self):
+    new_roaming = self._is_roaming_allowed()
+    if new_roaming != self._roaming_allowed:
+      logging.info(f"roaming changed: {self._roaming_allowed} -> {new_roaming}")
+      self._roaming_allowed = new_roaming
+
+    v = self._atv("AT+CREG?", "+CREG:")
+    if not v:
+      return self._searching_idle()
+
+    reg = self._parse_reg(v)
+    greg = self._parse_reg(self._atv("AT+CGREG?", "+CGREG:") or "")
+    logging.debug(f"creg={reg} cgreg={greg} roaming_allowed={self._roaming_allowed}")
+
+    if reg == "roaming" and not self._roaming_allowed:
+      self._publish_state(registration=reg)
+      return State.SEARCHING
+
+    if reg in ("home", "roaming") and greg in ("home", "roaming"):
+      self._publish_state(registration=reg)
+      return State.CONNECTING
+
+    if reg != self.S.get("registration"):
+      self._publish_state(registration=reg)
+    return self._searching_idle()
+
+  def _searching_idle(self):
+    if self._sim_change or not os.path.exists(AT_PORT):
+      logging.info(f"-> reconnecting (sim_change={self._sim_change} port={os.path.exists(AT_PORT)})")
+      return State.DISCONNECTING
+    return State.SEARCHING
+
+  def _do_connecting(self):
+    logging.info("starting pppd")
+    self._ppp.reset_fail_counter()
+    self._sim_change = False
+    self._ppp.start()
+    return State.CONNECTED
+
+  def _handle_pppd_exit(self):
+    if self._sim_change or not os.path.exists(AT_PORT):
+      return State.DISCONNECTING
+    give_up = self._ppp.record_fail()
+    if give_up:
+      logging.warning(f"PPP fail {self._ppp.fails}/{self._ppp.MAX_FAILS}, reconnecting")
+      return State.DISCONNECTING
+    logging.warning(f"PPP fail {self._ppp.fails}/{self._ppp.MAX_FAILS}, retrying")
+    self._ppp.reset_data_port()
+    if not os.path.exists(AT_PORT):
+      return State.DISCONNECTING
+    self._ppp.start()
+    return State.CONNECTED
+
   def _params_changed(self) -> bool:
     new_apn = self._read_param("GsmApn")
     if new_apn != self._apn:
@@ -641,30 +501,31 @@ class Modem:
       return True
     return False
 
-  def _do_connected(self):
-    # the interface goes when the modem resets
-    if not self._data.present() or not os.path.exists(AT_PORT) or self._params_changed():
-      return self._reconnect()
-    self._doorbell.update(self._read_param("ModemDoorbell"))
-    if self._resting():
-      return State.CONNECTED
-    if (iccid := (self._atv("AT+QCCID", "+QCCID:") or "").rstrip("F")) and iccid != self.S["iccid"]:
+  def _check_iccid(self, state):
+    if state in (State.INITIALIZING, State.DISCONNECTING) or not self.S["iccid"]:
+      return
+    iccid = (self._atv("AT+QCCID", "+QCCID:") or "").rstrip("F")
+    if iccid and iccid != self.S["iccid"]:
       logging.warning(f"iccid changed: {self.S['iccid']} -> {iccid}")
-      return self._reconnect()
+      self._sim_change = True
+
+  def _do_connected(self):
+    if self._ppp.has_exited():
+      return self._handle_pppd_exit()
+
+    if self._sim_change or not os.path.exists(AT_PORT) or self._params_changed():
+      return State.DISCONNECTING
+
     self._poll()
-    if self._silent_since and time.monotonic() - self._silent_since > 60:  # hard-reset: the modem stuck
-      return self._reconnect(reset=True)
     return State.CONNECTED
 
-  def _reconnect(self, reset: bool = False):
+  def _do_disconnecting(self):
     logging.warning("reconnecting")
-    self._stop_data()
-    self._silent_since = None
     self._publish_state(**INITIAL_STATE)
-    if reset:
-      self._power_on()
-    else:
-      self._seen_at = time.monotonic()
+    self._ppp.kill()
+    self._ppp.cleanup_routes()
+    self._ppp.reset_data_port()
+    self._sim_change = False
     return State.INITIALIZING
 
   def _poll_signal(self) -> dict:
@@ -720,22 +581,53 @@ class Modem:
       return {}
 
   def _poll_iface(self) -> dict:
-    """Is the call up: `+QNETDEVSTATUS: 0` without one, more fields with one."""
-    if (v := self._atv("AT+QNETDEVSTATUS?", "+QNETDEVSTATUS:")) is None:
-      return {}
-    if "," not in v:
+    try:
+      r = subprocess.run(["ip", "-4", "addr", "show", "ppp0"], capture_output=True, text=True, timeout=2)
+      ip, peer = "", ""
+      for line in r.stdout.splitlines():
+        # `inet 10.x.x.x peer 10.64.64.64/32 ...`
+        parts = line.strip().split()
+        if "inet" in parts:
+          i = parts.index("inet")
+          ip = parts[i + 1].split("/")[0]
+          if "peer" in parts:
+            peer = parts[parts.index("peer") + 1].split("/")[0]
+          break
+      if ip:
+        if self._ppp.maybe_install_routes(ip, peer):
+          self._ppp.maybe_install_dns(self._read_cellular_dns())
+        return {"ip_address": ip, "connected": True}
       if self.S["connected"]:
-        logging.warning("data call down")
-      return {"connected": False, "ip_address": ""}
-    # ours is on the modem's LAN, show the one the network gave
-    ip = (self._atv(f"AT+CGPADDR={DIAL_CID}", "+CGPADDR:") or "").split(",")[-1].strip('" ')
-    return {"ip_address": ip, "connected": True}
+        return {"connected": False, "ip_address": ""}
+    except Exception:
+      pass
+    return {}
+
+  def _read_cellular_dns(self) -> list[str]:
+    v = self._atv(f"AT+CGCONTRDP={DIAL_CID}", "+CGCONTRDP:")
+    if not v:
+      return []
+    # +CGCONTRDP: <cid>,<bearer_id>,<apn>,<local_addr>,<gw_addr>,<dns_prim>,<dns_sec>,...
+    fields = [f.strip().strip('"') for f in v.split(",")]
+    dns_servers = []
+    for d in fields[5:7]:
+      try:
+        dns_servers.append(str(IPv4Address(d)))
+      except (AddressValueError, ValueError):
+        pass
+    if not dns_servers:
+      dns_servers = [
+        "8.8.8.8",  # Google
+        "1.1.1.1",  # Cloudflare
+      ]
+      logging.warning(f"no cellular DNS servers reported by modem: {v!r}; using fallback {dns_servers}")
+    return dns_servers
 
   def _poll_byte_counters(self) -> dict:
     try:
-      with open(f"/sys/class/net/{self._data.IFACE}/statistics/tx_bytes") as f:
+      with open("/sys/class/net/ppp0/statistics/tx_bytes") as f:
         tx = int(f.read().strip())
-      with open(f"/sys/class/net/{self._data.IFACE}/statistics/rx_bytes") as f:
+      with open("/sys/class/net/ppp0/statistics/rx_bytes") as f:
         rx = int(f.read().strip())
     except Exception:
       return {}
@@ -747,43 +639,51 @@ class Modem:
                self._poll_extra, self._poll_temps, self._poll_iface,
                self._poll_byte_counters):
       s.update(fn())
-      if self._silent_since:  # the rest would time out too
-        break
     if s:
       self._publish_state(**s)
 
   def run(self):
     logging.info("starting")
     self._publish_state(state=State.INITIALIZING.value)
-    self._data.kill()  # what a previous run left
-    self._power_on()
+    if self._has_modem_manager():
+      subprocess.run(["sudo", "systemctl", "mask", "--runtime", "ModemManager"], capture_output=True)
+      subprocess.run(["sudo", "systemctl", "stop", "ModemManager"], capture_output=True)
+    self._ppp.kill()
+
     state = State.INITIALIZING
+
+    handlers = {
+      State.INITIALIZING: self._do_initializing,
+      State.SEARCHING: self._do_searching,
+      State.CONNECTING: self._do_connecting,
+      State.CONNECTED: self._do_connected,
+      State.DISCONNECTING: self._do_disconnecting,
+    }
+
     while self.running:
       try:
+        self._check_iccid(state)
         prev = state
-        state = self._do_connected() if state == State.CONNECTED else self._do_initializing()
-        self._check_offline()
+        state = handlers[state]()
         if state != prev:
           self._publish_state(state=state.value)
           logging.info(f"{prev.value} -> {state.value}")
-        self._doorbell.wait(STATE_WAIT)
-        door = {"doorbell": self._doorbell.open, "doorbell_rings": self._doorbell.rings}
-        if any(self.S.get(k) != v for k, v in door.items()):
-          self._publish_state(**door)
-        self._data.sleep(self._doorbell.open)
       except Exception:
         logging.exception(f"error in {state.value}")
-        state = self._reconnect()
-        time.sleep(STATE_WAIT)
+        state = State.DISCONNECTING
+      time.sleep(STATE_WAIT)
 
   def stop(self):
     self.running = False
-    self._stop_data()
-    self._power_off()
+    self._ppp.kill()
+    self._ppp.cleanup_routes()
     try:
       os.remove(STATE_PATH)
     except FileNotFoundError:
       pass
+    if self._has_modem_manager():
+      subprocess.run(["sudo", "systemctl", "unmask", "--runtime", "ModemManager"], capture_output=True)
+      subprocess.run(["sudo", "systemctl", "start", "ModemManager"], capture_output=True)
 
 
 def main():
