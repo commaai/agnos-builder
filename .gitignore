@@ -1,5 +1,6 @@
 *.swp
 *.tar.gz
+*.tar.xz
 *.DS_Store
 __pycache__/
 
@@ -11,6 +12,7 @@ tmp/
 qdl/
 qcom_xbl/
 .ccache/
+.linux-src/
 .qemu_registered
 
 .vscode

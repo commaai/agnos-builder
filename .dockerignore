@@ -4,11 +4,14 @@
 .*.swo
 **/.DS_Store
 
+.git/
+.ccache/
+.linux-src/
 build/
 output/
 !output/
 output/*
-!output/linux-headers/
-!output/linux-headers/**
+!output/linux-headers.tar.gz
+!output/modules.tar.gz
 edk2_tici/
 agnos-kernel-sdm845/

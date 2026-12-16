@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: comma <comma@comma.ai>
+Date: Mon, 14 Dec 2026 00:00:00 +0000
+Subject: [PATCH] serial: qcom-geni: restart active RX after set_termios
+
+On first open of a non-console GENI UART port, qcom_geni_serial_startup()
+issues UART_START_READ before uart_change_line_settings() invokes
+qcom_geni_serial_set_termios() to program GENI_SER_S_CLK_CFG and
+SE_UART_RX_WORD_LEN. Restart active RX at the end of set_termios() so
+UART_START_READ latches the configured clock and frame parameters on first
+open without requiring a close/reopen cycle.
+---
+ drivers/tty/serial/qcom_geni_serial.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/drivers/tty/serial/qcom_geni_serial.c b/drivers/tty/serial/qcom_geni_serial.c
+index 1111111..2222222 100644
+--- a/drivers/tty/serial/qcom_geni_serial.c
++++ b/drivers/tty/serial/qcom_geni_serial.c
+@@ -1596,6 +1596,13 @@ static void qcom_geni_serial_set_termios(struct uart_port *uport,
+ 	trace_geni_serial_set_termios(uport->dev, baud, bits_per_char,
+ 				      tx_trans_cfg, tx_parity_cfg, rx_trans_cfg,
+ 				      rx_parity_cfg, stop_bit_len);
++
++	if (!uart_console(uport)) {
++		uart_port_lock_irq(uport);
++		if (qcom_geni_serial_secondary_active(uport))
++			qcom_geni_serial_start_rx(uport);
++		uart_port_unlock_irq(uport);
++	}
+ }
+ 
+ #ifdef CONFIG_SERIAL_QCOM_GENI_CONSOLE
+-- 
+2.43.0
