@@ -51,6 +51,22 @@ if [ "$(uname -m)" = "x86_64" ] && [ -z "$NS" ]; then
   docker run --rm --privileged tonistiigi/binfmt --install all
 fi
 
+# Ensure every git symlink (mode 120000) under userspace/root is either a real
+# symlink on disk or explicitly restored in Dockerfile.agnos (Windows core.symlinks=false).
+if command -v git >/dev/null 2>&1 && [ -d "$DIR/.git" ]; then
+  while read -r mode _ _ relpath; do
+    [ "$mode" = "120000" ] || continue
+    if [ ! -L "$DIR/$relpath" ]; then
+      rootfs_path="/${relpath#userspace/root/}"
+      if ! grep -Fq "\"${rootfs_path}:" "$DIR/Dockerfile.agnos"; then
+        echo "ERROR: $relpath is a git symlink checked out as a regular file and not listed in Dockerfile.agnos."
+        echo "Enable git symlinks (git config core.symlinks true && git checkout -- .) or add $rootfs_path to Dockerfile.agnos."
+        exit 1
+      fi
+    fi
+  done < <(git -C "$DIR" ls-files -s userspace/root)
+fi
+
 # Check agnos-builder Dockerfile
 export DOCKER_BUILDKIT=1
 docker buildx build -f Dockerfile.agnos --check "$DIR"

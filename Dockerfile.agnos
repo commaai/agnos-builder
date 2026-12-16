@@ -153,6 +153,34 @@ RUN rm -rf /etc/update-motd.d/*
 RUN --mount=type=bind,source=userspace/root,target=/tmp/agnos/root \
     set -o pipefail && \
     tar -C /tmp/agnos/root --owner=0 --group=0 --mode=go-w -cf - . | tar -C / --no-overwrite-dir -xf -
+# Repair git-symlink stubs (e.g. Windows checkouts with core.symlinks=false)
+# so rootfs overlay symlinks are always real symlinks inside the image.
+RUN set -e; \
+    for spec in \
+      "/usr/sbin/init:/usr/comma/init" \
+      "/usr/lib64/ld-linux-aarch64.so.1:/lib/ld-linux-aarch64.so.1" \
+      "/usr/lib/firmware/updates:/firmware/image" \
+      "/usr/comma/shims/pip3:pip" \
+      "/usr/lib/systemd/system/adbd.service.d/background.conf:/dev/null" \
+      "/usr/lib/systemd/system/boot.service.d/background.conf:/dev/null" \
+      "/usr/lib/systemd/system/comma.service.d/background.conf:/dev/null" \
+      "/usr/lib/systemd/system/magic.service.d/background.conf:/dev/null" \
+      "/system/rfs/msm/adsp/hlos:/data/persist/hlos_rfs/shared" \
+      "/system/rfs/msm/adsp/ramdumps:/data/tombstones/lpass" \
+      "/system/rfs/msm/adsp/readonly/firmware:/firmware" \
+      "/system/rfs/msm/adsp/readwrite:/data/persist/rfs/msm/adsp" \
+      "/system/rfs/msm/adsp/shared:/data/persist/rfs/shared" \
+      "/system/rfs/msm/mpss/hlos:/data/persist/hlos_rfs/shared" \
+      "/system/rfs/msm/mpss/ramdumps:/data/tombstones/modem" \
+      "/system/rfs/msm/mpss/readonly/firmware:/firmware" \
+      "/system/rfs/msm/mpss/readwrite:/data/persist/rfs/msm/mpss" \
+      "/system/rfs/msm/mpss/shared:/data/persist/rfs/shared"; do \
+      path="${spec%%:*}"; target="${spec#*:}"; \
+      if [ ! -L "$path" ]; then \
+        mkdir -p "$(dirname "$path")" && rm -f "$path" && ln -sfn "$target" "$path"; \
+      fi; \
+    done; \
+    test -L /sbin/init && test "$(readlink /sbin/init)" = "/usr/comma/init" && test -x /usr/comma/init
 # Compile the vendor Ghostty definition supplied by the root filesystem overlay.
 RUN tic -x -o /usr/share/terminfo /usr/share/terminfo/ghostty.terminfo && \
     rm /usr/share/terminfo/ghostty.terminfo
@@ -256,6 +284,8 @@ RUN --mount=type=bind,from=agnos,target=/rootfs,rw \
     printf "127.0.0.1    localhost.localdomain localhost\n127.0.0.1    comma\n" > etc/hosts && \
     ln -sf /run/systemd/resolve/stub-resolv.conf etc/resolv.conf && \
     setcap cap_net_raw+ep usr/bin/ping && \
+    test -L usr/sbin/init && test "$(readlink usr/sbin/init)" = "/usr/comma/init" && test -x usr/comma/init && \
+    test -L usr/lib64/ld-linux-aarch64.so.1 && test -L usr/lib/firmware/updates && \
     printf "%s\n%s\n" "$GIT_HASH" "$BUILD_DATETIME" > BUILD && \
     mkdir /out && \
     mkfs.ext4 -q -O ^orphan_file -d /rootfs /tmp/system.img $ROOTFS_IMAGE_SIZE && \
