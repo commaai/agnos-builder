@@ -159,6 +159,8 @@ RUN tic -x -o /usr/share/terminfo /usr/share/terminfo/ghostty.terminfo && \
 # The standalone apps share their Python runtime and native libraries.
 RUN tar -xJf /usr/comma/agnos-apps.tar.xz -C /usr/comma && \
     rm /usr/comma/agnos-apps.tar.xz && \
+    install -m 755 "$XDG_DATA_HOME/venv/lib/python3.12/site-packages/raylib_nb/_raylib_comma.abi3.so" \
+      /usr/comma/agnos-apps/raylib_nb/_raylib_comma.so && \
     for app in setup reset updater; do ln -sfn agnos-apps/$app /usr/comma/$app; done
 COPY ./userspace/root/home/$USERNAME/.config/ /root/.config
 

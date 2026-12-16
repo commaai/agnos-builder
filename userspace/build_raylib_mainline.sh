@@ -223,6 +223,7 @@ ffibuilder.set_source(
 ffibuilder.compile(verbose=False, tmpdir="/tmp/agnos/raylib-mainline-out")
 PY
 
+strip --strip-unneeded "$OUT_DIR/raylib/_raylib_cffi_comma.abi3.so" "$OUT_DIR/raylib_nb/_raylib_comma.abi3.so"
 install -m 755 "$OUT_DIR/raylib/_raylib_cffi_comma.abi3.so" "$SITE_PACKAGES/raylib/_raylib_cffi_comma.abi3.so"
 install -m 755 "$OUT_DIR/raylib_nb/_raylib_comma.abi3.so" "$SITE_PACKAGES/raylib_nb/_raylib_comma.abi3.so"
 install -m 644 "$BUILD_ROOT/src/libraylib.a" "$SITE_PACKAGES/raylib/install/lib/libraylib_comma.a"
