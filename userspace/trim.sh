@@ -12,20 +12,17 @@ find "$site"/{sympy,numpy,matplotlib,mpmath,setuptools} -type d \( -name tests -
 
 # Unused LLVM: the libclang C API (tinygrad only uses it to regenerate bindings),
 # the Polly plugin, and the largest test/debug tools.
+# Keep libLLVM.so.20.1 for tinymesa's CPU compiler and libLLVM.so.21.1 for Mesa 26.0 Freedreno.
 llvm=/usr/lib/llvm-20
 rm -f /usr/lib/aarch64-linux-gnu/libclang-20.so* $llvm/lib/libclang-20.so* $llvm/lib/LLVMPolly.so \
   $llvm/bin/{obj2yaml,yaml2obj,llvm-tblgen,llvm-jitlink-executor,lli-child-target,llvm-pdbutil,llvm-exegesis}
 find /usr/bin /usr/local/bin -xtype l -delete
 
-# AGNOS uses Adreno EGL/GLES/GBM. Keep LLVM20 for tinymesa's CPU compiler.
-lib=/usr/lib/aarch64-linux-gnu
-rm -f "$lib"/libgallium-*.so "$lib"/libEGL_mesa.so* "$lib"/libGLX_mesa.so* "$lib"/libgbm.so.1.0.0
-rm -rf "$lib"/dri "$lib"/gbm
-rm /usr/share/glvnd/egl_vendor.d/50_mesa.json
+# Mainline Linux uses Mesa Freedreno (drm/msm Adreno 630) — keep libgallium, libEGL_mesa,
+# libgbm, dri, gbm, and /usr/share/glvnd/egl_vendor.d/50_mesa.json intact.
 
-# udev isn't used, see boot.sh. NetworkManager and others still depend on the package.
-dpkg --purge --force-depends udev
-rm -rf /usr/lib/udev /etc/udev
+# Keep udev (systemd-udevd) for mainline Linux device nodes, /dev/disk/by-partlabel,
+# DRM, V4L2, input, remoteproc, and ath10k_snoc firmware loading.
 
 # systemd loads every unit it can reach before it starts the first job, about 1 ms each at boot.
 # AGNOS has no initrd, TPM, encrypted or verity disks, sysext, fsck or binfmt, so drop their units.
@@ -36,4 +33,4 @@ rm -rf initrd* systemd-pcr* systemd-tpm2* systemd-repart* systemd-firstboot* sys
 find . -xtype l -delete
 
 # goes over loglevel=3 from the kernel cmdline, the serial console is slow enough that printing errors stalls boot
-rm /etc/sysctl.d/10-console-messages.conf
+rm -f /etc/sysctl.d/10-console-messages.conf /usr/lib/sysctl.d/10-console-messages.conf
