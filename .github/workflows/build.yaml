@@ -19,7 +19,6 @@ jobs:
     - uses: actions/checkout@v4
       with:
         lfs: true
-        submodules: true
 
     - name: Get commit message
       run: |
@@ -37,18 +36,31 @@ jobs:
           echo EOF
         } | tee -a $GITHUB_ENV
 
-    - name: Get kernel submodule ref
-      id: kernel-submodule
-      run: echo "ref=$(git ls-tree HEAD | awk '$4 == "agnos-kernel-sdm845"' | awk '{print $3}')" | tee -a $GITHUB_OUTPUT
+    - name: Get kernel version
+      id: kernel-version
+      run: echo "ref=$(tr -d '\r\n' < kernel/VERSION)" | tee -a $GITHUB_OUTPUT
+
+    - name: Cache Linux source tarball
+      uses: actions/cache@v4
+      with:
+        path: .linux-src/*.tar.xz
+        key: linux-src-${{ steps.kernel-version.outputs.ref }}
 
     - name: Restore ccache
       uses: actions/cache@v4
       with:
         path: .ccache
-        key: ccache-kernel-${{ steps.kernel-submodule.outputs.ref }}-${{ github.run_id }}
+        key: ccache-kernel-${{ steps.kernel-version.outputs.ref }}-${{ hashFiles('kernel/**') }}-${{ github.run_id }}
         restore-keys: |
-          ccache-kernel-${{ steps.kernel-submodule.outputs.ref }}-
+          ccache-kernel-${{ steps.kernel-version.outputs.ref }}-${{ hashFiles('kernel/**') }}-
+          ccache-kernel-${{ steps.kernel-version.outputs.ref }}-
           ccache-kernel-
+
+    - name: Cache Ubuntu Base tarball
+      uses: actions/cache@v4
+      with:
+        path: ubuntu-base-*.tar.gz
+        key: ubuntu-base-${{ hashFiles('build_system.sh') }}
 
     - name: Build kernel
       env:
