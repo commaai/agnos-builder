@@ -76,20 +76,41 @@ build_kernel() {
     cp -f "$drv" drivers/power/supply/
   done
 
-  # Apply kernel patches idempotently in sorted order
+  # Apply kernel patches idempotently in sorted order (handles stacked patches on cached trees)
   echo "-- Applying kernel patches --"
-  for patch_file in "$DIR"/kernel/patches/*.patch; do
-    if patch -p1 --dry-run --forward --silent < "$patch_file" >/dev/null 2>&1; then
-      echo "Applying $(basename "$patch_file")"
-      patch -p1 --forward --batch < "$patch_file"
-    elif patch -p1 --dry-run --reverse --silent < "$patch_file" >/dev/null 2>&1; then
-      echo "Already applied: $(basename "$patch_file")"
-    else
-      echo "ERROR: Patch failed to apply cleanly: $(basename "$patch_file")" >&2
-      patch -p1 --dry-run --forward < "$patch_file" || true
-      exit 1
+  local patches=("$DIR"/kernel/patches/*.patch)
+  local patches_hash=""
+  if [ "${#patches[@]}" -gt 0 ]; then
+    patches_hash="$(sha256sum "${patches[@]}" | sha256sum | awk '{print $1}')"
+  fi
+  if [ -n "$patches_hash" ] && [ -f .agnos-patches.sha256 ] && [ "$(cat .agnos-patches.sha256)" = "$patches_hash" ]; then
+    echo "Kernel patches unchanged — already applied"
+  else
+    # First unapply any already-applied stacked patches in reverse order so
+    # earlier patches sharing a file with later patches apply/verify cleanly.
+    for (( i=${#patches[@]}-1; i>=0; i-- )); do
+      local rev_patch="${patches[$i]}"
+      if patch -p1 --dry-run --reverse --silent < "$rev_patch" >/dev/null 2>&1; then
+        echo "Unapplying $(basename "$rev_patch") before re-applying stack"
+        patch -p1 --reverse --batch < "$rev_patch" >/dev/null
+      fi
+    done
+    for patch_file in "${patches[@]}"; do
+      if patch -p1 --dry-run --forward --silent < "$patch_file" >/dev/null 2>&1; then
+        echo "Applying $(basename "$patch_file")"
+        patch -p1 --forward --batch < "$patch_file"
+      elif patch -p1 --dry-run --reverse --silent < "$patch_file" >/dev/null 2>&1; then
+        echo "Already applied: $(basename "$patch_file")"
+      else
+        echo "ERROR: Patch failed to apply cleanly: $(basename "$patch_file")" >&2
+        patch -p1 --dry-run --forward < "$patch_file" || true
+        exit 1
+      fi
+    done
+    if [ -n "$patches_hash" ]; then
+      printf '%s\n' "$patches_hash" > .agnos-patches.sha256
     fi
-  done
+  fi
   shopt -u nullglob
 
   # Build parameters (supports native arm64 and x86_64 cross-compile)
