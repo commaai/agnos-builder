@@ -1,6 +1,6 @@
 [Unit]
 Description=LTE
-After=network.target
+After=boot.service network.target
 
 [Service]
 Restart=no

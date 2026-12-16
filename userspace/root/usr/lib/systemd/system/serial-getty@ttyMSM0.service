@@ -9,9 +9,8 @@ Conflicts=rescue.service
 Before=rescue.service
 
 [Service]
-# With Ubuntu 24.04 (systemd 255) and 4.9 Kernel, the console is not properly
-# hung up when the serial getty for ttyMSM0 is started. Force hangup with this.
-ExecStartPre=/bin/stty -F /dev/ttyMSM0 hupcl
+# Ensure console hangup on ttyMSM0 before starting agetty (non-fatal if unavailable)
+ExecStartPre=-/bin/stty -F /dev/ttyMSM0 hupcl
 ExecStart=-/sbin/agetty -o '-p -- \\u' --keep-baud 115200,57600,38400,9600 - $TERM
 Type=idle
 Restart=always

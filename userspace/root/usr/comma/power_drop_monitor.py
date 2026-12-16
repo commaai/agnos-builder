@@ -1,7 +1,7 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 import os
+import sys
 import time
-import smbus2
 import select
 import datetime
 import subprocess
@@ -19,6 +19,25 @@ VOLTAGE_FILE = "/sys/class/hwmon/hwmon1/in1_input"
 PARAM_FILE = "/data/params/d/LastPowerDropDetected"
 
 alert_pin_base = f"/sys/class/gpio/gpio{POWER_ALERT_GPIO_PIN}/"
+
+
+def is_mici() -> bool:
+  try:
+    with open("/sys/firmware/devicetree/base/model", "rb") as f:
+      return b"mici" in f.read()
+  except OSError:
+    return False
+
+
+def has_ina231() -> bool:
+  if not os.path.isdir(alert_pin_base) or not os.path.exists(VOLTAGE_FILE):
+    return False
+  try:
+    with open("/sys/class/hwmon/hwmon1/name") as f:
+      return "ina231" in f.read().strip().lower()
+  except OSError:
+    return True
+
 
 def set_screen_power(on):
   with open("/sys/class/backlight/panel0-backlight/bl_power", "w") as f:
@@ -40,6 +59,7 @@ def init_alert_pin():
   write_once(os.path.join(alert_pin_base, 'edge'), 'falling')
 
 def init_voltage_alert():
+  import smbus2
   with smbus2.SMBus(INA231_BUS) as bus:
     bus.write_word_data(INA231_ADDRESS, INA231_MASK_REG, swap_word_bytes(INA231_MASK_CONFIG), force=True)
     bus.write_word_data(INA231_ADDRESS, INA231_LIMIT_REG, swap_word_bytes(int(ALERT_VOLTAGE_THRESHOLD_mV / INA231_BUS_VOLTAGE_LSB_mV)), force=True)
@@ -99,6 +119,10 @@ def perform_controlled_shutdown():
   subprocess.call(["/usr/sbin/halt", "-f"])
 
 if __name__ == '__main__':
+  if is_mici() or not has_ina231():
+    print("INA231 power drop monitor not present on this hardware; exiting cleanly")
+    sys.exit(0)
+
   init_alert_pin()
   init_voltage_alert()
 
@@ -119,4 +143,3 @@ if __name__ == '__main__':
           perform_controlled_shutdown()
     except Exception:
       pass
-

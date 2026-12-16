@@ -36,7 +36,7 @@ export CXX="${CXX:-clang++}"
 
 export PATH="/usr/local/.cargo/bin:$PATH"
 export UV_PYTHON_INSTALL_DIR="/usr/local/uv/python"
-export UV_PYTHON_PREFERENCE=only-system
+export UV_PYTHON_PREFERENCE=managed
 export UV_LINK_MODE=copy
 source /usr/local/venv/bin/activate
 
