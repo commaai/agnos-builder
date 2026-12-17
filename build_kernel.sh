@@ -191,7 +191,7 @@ Path(sys.argv[3]).write_bytes(hdr + img + dtb)
   python3 "$TOOLS/mkbootimg" \
     --kernel "$TMP_DIR/Image-dtb" \
     --ramdisk /dev/null \
-    --cmdline "console=tty0 console=ttyMSM0,115200n8 fbcon=rotate:1 fbcon=font:SUN12x22 loglevel=6 panic=0 reboot=cold systemd.show_status=true isolcpus=6,7 firmware_class.path=/firmware/image net.ifnames=0 clk_ignore_unused pd_ignore_unused regulator_ignore_unused module_blacklist=icc_bwmon,qcom_rng,qcom_eud,qcom_wdt,qcom_stats,qcom_pbs,qcom_pd_mapper,pmic_glink,qcom_usb_vbus_regulator,nvmem_sec_qfprom,fastrpc,pm8916_wdt" \
+    --cmdline "console=tty0 console=ttyMSM0,115200n8 fbcon=rotate:1 fbcon=font:SUN12x22 loglevel=6 panic=0 reboot=cold systemd.show_status=true isolcpus=6,7 firmware_class.path=/firmware/image net.ifnames=0 module_blacklist=qcom_rng,qcom_eud,qcom_wdt,qcom_pbs,qcom_pd_mapper,pmic_glink,qcom_usb_vbus_regulator,nvmem_sec_qfprom,fastrpc,pm8916_wdt" \
     --pagesize 4096 \
     --base 0x80000000 \
     --kernel_offset 0x8000 \

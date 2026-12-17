@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: comma <comma@comma.ai>
+Date: Thu, 17 Dec 2026 08:53:15 +0000
+Subject: [PATCH] media: venus: core: handle absent codec children and preserve
+ parent DT refcount
+
+Combine two Venus core stability fixes from vamOS (0023 + 0025):
+
+1. The encoder and decoder are separate modules; a firmware error can occur
+   when only one child has bound. Check core->dev_dec and core->dev_enc
+   before calling pm_runtime_active() during recovery.
+2. of_find_node_by_name() drops a reference on its starting node, causing
+   refcount underflow and crashes on reload. Use of_get_child_by_name() to
+   look up Venus child nodes without consuming dev->of_node's reference.
+---
+ drivers/media/platform/qcom/venus/core.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/venus/core.c b/drivers/media/platform/qcom/venus/core.c
+index 2a0ab55..ad00d2b 100644
+--- a/drivers/media/platform/qcom/venus/core.c
++++ b/drivers/media/platform/qcom/venus/core.c
+@@ -104,7 +104,8 @@ static void venus_sys_error_handler(struct work_struct *work)
+ 	core->state = CORE_UNINIT;
+ 
+ 	for (i = 0; i < max_attempts; i++) {
+-		if (!pm_runtime_active(core->dev_dec) && !pm_runtime_active(core->dev_enc))
++		if ((!core->dev_dec || !pm_runtime_active(core->dev_dec)) &&
++		    (!core->dev_enc || !pm_runtime_active(core->dev_enc)))
+ 			break;
+ 		msleep(10);
+ 	}
+@@ -306,7 +307,7 @@ static int venus_add_video_core(struct venus_core *core, const char *node_name,
+ 	if (!node_name)
+ 		return 0;
+ 
+-	enp = of_find_node_by_name(dev->of_node, node_name);
++	enp = of_get_child_by_name(dev->of_node, node_name);
+ 	if (enp) {
+ 		of_node_put(enp);
+ 		return 0;

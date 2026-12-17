@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: comma <comma@comma.ai>
+Date: Thu, 17 Dec 2026 08:53:15 +0000
+Subject: [PATCH] media: venus: venc: allocate valid memory for encoder EOS
+
+The SDM845 stock firmware validates the EOS input address and allocation
+length even when the payload is empty. A synthetic unmapped address
+(0xdeadb000) with zero allocation length fails session validation at
+encoder drain.
+
+Allocate one coherent page per encoder instance on its first STOP command
+and retain it until session teardown, reusing it across drain/start cycles.
+Leave the encoder state unchanged if allocation or EOS submission fails.
+---
+ drivers/media/platform/qcom/venus/venc.c | 37 +++++++++++++++++++-----
+ 1 file changed, 30 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/venus/venc.c b/drivers/media/platform/qcom/venus/venc.c
+index cc92e68..2815a92 100644
+--- a/drivers/media/platform/qcom/venus/venc.c
++++ b/drivers/media/platform/qcom/venus/venc.c
+@@ -4,6 +4,7 @@
+  * Copyright (C) 2017 Linaro Ltd.
+  */
+ #include <linux/clk.h>
++#include <linux/dma-mapping.h>
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
+@@ -23,6 +24,13 @@
+ 
+ #define NUM_B_FRAMES_MAX	4
+ 
++/* Keep EOS memory mapped until the firmware session is closed. */
++struct venc_eos_instance {
++	struct venus_inst inst;
++	void *eos_va;
++	dma_addr_t eos_da;
++};
++
+ /*
+  * Three resons to keep MPLANE formats (despite that the number of planes
+  * currently is one):
+@@ -529,6 +537,7 @@ static int
+ venc_encoder_cmd(struct file *file, void *fh, struct v4l2_encoder_cmd *cmd)
+ {
+ 	struct venus_inst *inst = to_inst(file);
++	struct venc_eos_instance *eos = container_of(inst, struct venc_eos_instance, inst);
+ 	struct hfi_frame_data fdata = {0};
+ 	int ret = 0;
+ 
+@@ -547,13 +556,22 @@ venc_encoder_cmd(struct file *file, void *fh, struct v4l2_encoder_cmd *cmd)
+ 		if (!(inst->streamon_out && inst->streamon_cap))
+ 			goto unlock;
+ 
++		if (!eos->eos_va) {
++			eos->eos_va = dma_alloc_coherent(inst->core->dev, SZ_4K,
++						       &eos->eos_da, GFP_KERNEL);
++			if (!eos->eos_va) {
++				ret = -ENOMEM;
++				goto unlock;
++			}
++		}
+ 		fdata.buffer_type = HFI_BUFFER_INPUT;
+ 		fdata.flags |= HFI_BUFFERFLAG_EOS;
+-		fdata.device_addr = 0xdeadb000;
++		fdata.device_addr = eos->eos_da;
++		fdata.alloc_len = SZ_4K;
+ 
+ 		ret = hfi_session_process_buf(inst, &fdata);
+-
+-		inst->enc_state = VENUS_ENC_STATE_DRAIN;
++		if (!ret)
++			inst->enc_state = VENUS_ENC_STATE_DRAIN;
+ 	} else if (cmd->cmd == V4L2_ENC_CMD_START) {
+ 		if (inst->enc_state == VENUS_ENC_STATE_DRAIN) {
+ 			ret = -EBUSY;
+@@ -1475,11 +1493,13 @@ static int venc_open(struct file *file)
+ {
+ 	struct venus_core *core = video_drvdata(file);
+ 	struct venus_inst *inst;
++	struct venc_eos_instance *eos;
+ 	int ret;
+ 
+-	inst = kzalloc_obj(*inst);
+-	if (!inst)
++	eos = kzalloc_obj(*eos);
++	if (!eos)
+ 		return -ENOMEM;
++	inst = &eos->inst;
+ 
+ 	INIT_LIST_HEAD(&inst->dpbbufs);
+ 	INIT_LIST_HEAD(&inst->registeredbufs);
+@@ -1540,20 +1560,23 @@ err_m2m_dev_release:
+ err_ctrl_deinit:
+ 	v4l2_ctrl_handler_free(&inst->ctrl_handler);
+ err_free:
+-	kfree(inst);
++	kfree(eos);
+ 	return ret;
+ }
+ 
+ static int venc_close(struct file *file)
+ {
+ 	struct venus_inst *inst = to_inst(file);
++	struct venc_eos_instance *eos = container_of(inst, struct venc_eos_instance, inst);
+ 
+ 	venc_pm_get(inst);
+ 	venus_close_common(inst, file);
++	if (eos->eos_va)
++		dma_free_coherent(inst->core->dev, SZ_4K, eos->eos_va, eos->eos_da);
+ 	inst->enc_state = VENUS_ENC_STATE_DEINIT;
+ 	venc_pm_put(inst, false);
+ 
+-	kfree(inst);
++	kfree(eos);
+ 	return 0;
+ }
+ 

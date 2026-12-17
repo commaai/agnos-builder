@@ -159,7 +159,7 @@ class TestAgnos(unittest.TestCase):
     rprocs = {}
     for d in glob.glob("/sys/class/remoteproc/remoteproc*"):
       rprocs[read(f"{d}/name")] = read(f"{d}/state")
-    for name in ("adsp", "cdsp", "4080000.remoteproc"):
+    for name in ("adsp", "4080000.remoteproc"):
       self.assertEqual(rprocs.get(name), "running", name)
 
   def test_boot_slot(self):

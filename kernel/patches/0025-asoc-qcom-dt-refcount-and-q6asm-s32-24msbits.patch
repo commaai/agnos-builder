@@ -1,0 +1,166 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: comma <comma@comma.ai>
+Date: Thu, 17 Dec 2026 08:53:15 +0000
+Subject: [PATCH] ASoC: qcom: balance DT node refcounts and describe 24-bit
+ Q6ASM PCM as S32_LE
+
+Combine two ASoC fixes from vamOS (0030 + 0031):
+
+1. Release failed DAI lookup DT references in snd_soc_of_get_dlc(), register
+   devm cleanup actions for owned CPU, platform, and codec DT nodes in
+   qcom_snd_parse_of(), and release the temporary IOMMU phandle reference in
+   q6asm_dai_probe().
+2. Q6ASM v2 places 24-bit samples in the high bits of 32-bit words; ALSA
+   S24_LE uses the low three bytes, causing ~48 dB attenuation. Advertise
+   S32_LE with 24 significant MSBs while retaining 24 as the DSP sample
+   width (leaving S16_LE unchanged).
+---
+ sound/soc/qcom/common.c          | 22 ++++++++++++++++++++++
+ sound/soc/qcom/qdsp6/q6asm-dai.c | 19 +++++++++++++------
+ sound/soc/soc-core.c             |  6 +++++-
+ 3 files changed, 40 insertions(+), 7 deletions(-)
+
+diff --git a/sound/soc/qcom/common.c b/sound/soc/qcom/common.c
+index 83b745f..199a1e9 100644
+--- a/sound/soc/qcom/common.c
++++ b/sound/soc/qcom/common.c
+@@ -23,6 +23,16 @@ static const struct snd_soc_dapm_widget qcom_jack_snd_widgets[] = {
+ 	SND_SOC_DAPM_SPK("DP7 Jack", NULL),
+ };
+ 
++static void qcom_snd_put_of_node(void *data)
++{
++	of_node_put(data);
++}
++
++static void qcom_snd_put_codecs(void *data)
++{
++	snd_soc_of_put_dai_link_codecs(data);
++}
++
+ static struct device_node *qcom_snd_get_link_node(struct snd_soc_pcm_runtime *rtd)
+ {
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+@@ -269,6 +279,10 @@ int qcom_snd_parse_of(struct snd_soc_card *card)
+ 			return ret;
+ 		}
+ 
++		ret = devm_add_action_or_reset(dev, qcom_snd_put_of_node, args.np);
++		if (ret)
++			return ret;
++
+ 		link->id = args.args[0];
+ 
+ 		if (link->id >= LPASS_MAX_PORT) {
+@@ -284,6 +298,10 @@ int qcom_snd_parse_of(struct snd_soc_card *card)
+ 				dev_err(dev, "%s: platform dai not found\n", link->name);
+ 				return -EINVAL;
+ 			}
++			ret = devm_add_action_or_reset(dev, qcom_snd_put_of_node,
++						       link->platforms->of_node);
++			if (ret)
++				return ret;
+ 		} else {
+ 			link->platforms->of_node = link->cpus->of_node;
+ 		}
+@@ -296,6 +314,10 @@ int qcom_snd_parse_of(struct snd_soc_card *card)
+ 				return ret;
+ 			}
+ 
++			ret = devm_add_action_or_reset(dev, qcom_snd_put_codecs, link);
++			if (ret)
++				return ret;
++
+ 			if (platform) {
+ 				/* DPCM backend */
+ 				link->no_pcm = 1;
+diff --git a/sound/soc/qcom/qdsp6/q6asm-dai.c b/sound/soc/qcom/qdsp6/q6asm-dai.c
+index 2866fcf..a965dcf 100644
+--- a/sound/soc/qcom/qdsp6/q6asm-dai.c
++++ b/sound/soc/qcom/qdsp6/q6asm-dai.c
+@@ -90,7 +90,7 @@ static const struct snd_pcm_hardware q6asm_dai_hardware_capture = {
+ 				SNDRV_PCM_INFO_INTERLEAVED |
+ 				SNDRV_PCM_INFO_PAUSE | SNDRV_PCM_INFO_RESUME),
+ 	.formats =              (SNDRV_PCM_FMTBIT_S16_LE |
+-				SNDRV_PCM_FMTBIT_S24_LE),
++				SNDRV_PCM_FMTBIT_S32_LE),
+ 	.rates =                SNDRV_PCM_RATE_8000_48000,
+ 	.rate_min =             8000,
+ 	.rate_max =             48000,
+@@ -113,7 +113,7 @@ static const struct snd_pcm_hardware q6asm_dai_hardware_playback = {
+ 				SNDRV_PCM_INFO_INTERLEAVED |
+ 				SNDRV_PCM_INFO_PAUSE | SNDRV_PCM_INFO_RESUME),
+ 	.formats =              (SNDRV_PCM_FMTBIT_S16_LE |
+-				SNDRV_PCM_FMTBIT_S24_LE),
++				SNDRV_PCM_FMTBIT_S32_LE),
+ 	.rates =                SNDRV_PCM_RATE_8000_192000,
+ 	.rate_min =             8000,
+ 	.rate_max =             192000,
+@@ -139,7 +139,7 @@ static const struct snd_pcm_hardware q6asm_dai_hardware_playback = {
+ 				  SNDRV_PCM_RATE_176400 |		\
+ 				  SNDRV_PCM_RATE_192000),		\
+ 			.formats = (SNDRV_PCM_FMTBIT_S16_LE |		\
+-					SNDRV_PCM_FMTBIT_S24_LE),	\
++					SNDRV_PCM_FMTBIT_S32_LE),	\
+ 			.channels_min = 1,				\
+ 			.channels_max = 8,				\
+ 			.rate_min =     8000,				\
+@@ -151,7 +151,7 @@ static const struct snd_pcm_hardware q6asm_dai_hardware_playback = {
+ 				  SNDRV_PCM_RATE_12000 |		\
+ 				  SNDRV_PCM_RATE_24000),		\
+ 			.formats = (SNDRV_PCM_FMTBIT_S16_LE |		\
+-				    SNDRV_PCM_FMTBIT_S24_LE),		\
++				    SNDRV_PCM_FMTBIT_S32_LE),		\
+ 			.channels_min = 1,				\
+ 			.channels_max = 4,				\
+ 			.rate_min =     8000,				\
+@@ -386,6 +386,11 @@ static int q6asm_dai_open(struct snd_soc_component *component,
+ 		return -EINVAL;
+ 	}
+ 
++	/* Q6ASM v2 stores 24-bit samples in the high bits of 32-bit words. */
++	ret = snd_pcm_hw_constraint_msbits(runtime, 0, 32, 24);
++	if (ret < 0)
++		return ret;
++
+ 	prtd = kzalloc_obj(*prtd);
+ 	if (prtd == NULL)
+ 		return -ENOMEM;
+@@ -508,7 +513,7 @@ static int q6asm_dai_hw_params(struct snd_soc_component *component,
+ 	case SNDRV_PCM_FORMAT_S16_LE:
+ 		prtd->bits_per_sample = 16;
+ 		break;
+-	case SNDRV_PCM_FORMAT_S24_LE:
++	case SNDRV_PCM_FORMAT_S32_LE:
+ 		prtd->bits_per_sample = 24;
+ 		break;
+ 	}
+@@ -1316,8 +1321,10 @@ static int q6asm_dai_probe(struct platform_device *pdev)
+ 	rc = of_parse_phandle_with_fixed_args(node, "iommus", 1, 0, &args);
+ 	if (rc < 0)
+ 		pdata->sid = -1;
+-	else
++	else {
+ 		pdata->sid = args.args[0] & SID_MASK_DEFAULT;
++		of_node_put(args.np);
++	}
+ 
+ 	dev_set_drvdata(dev, pdata);
+ 
+diff --git a/sound/soc/soc-core.c b/sound/soc/soc-core.c
+index 2ba5310..e8e7c86 100644
+--- a/sound/soc/soc-core.c
++++ b/sound/soc/soc-core.c
+@@ -3514,7 +3514,11 @@ int snd_soc_of_get_dlc(struct device_node *of_node,
+ 	if (ret)
+ 		return ret;
+ 
+-	return snd_soc_get_dlc(args, dlc);
++	ret = snd_soc_get_dlc(args, dlc);
++	if (ret)
++		of_node_put(args->np);
++
++	return ret;
+ }
+ EXPORT_SYMBOL_GPL(snd_soc_of_get_dlc);
+ 

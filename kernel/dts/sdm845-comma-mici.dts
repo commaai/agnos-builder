@@ -134,6 +134,8 @@
 	 * OLED panel + FocalTech touch 3.3V supply.
 	 * Hardware enable line (PM8998 GPIO 13, lcd_3v3_en_n) is active-low,
 	 * so enable-active-high is intentionally omitted.
+	 * Managed by panel@0 (vddcore-supply) and touchscreen@38 (vcc-supply);
+	 * keep regulator-boot-on for glitch-free handoff without forcing always-on.
 	 */
 	lcd3v3: lcd3v3-regulator {
 		compatible = "regulator-fixed";
@@ -142,7 +144,6 @@
 		regulator-max-microvolt = <3300000>;
 		gpio = <&pm8998_gpios 13 GPIO_ACTIVE_LOW>;
 		regulator-boot-on;
-		regulator-always-on;
 		vin-supply = <&vph_pwr>;
 	};
 
@@ -464,6 +465,21 @@
 			regulator-allow-bypass;
 		};
 	};
+
+	regulators-2 {
+		compatible = "qcom,pm8005-rpmh-regulators";
+		qcom,pmic-id = "c";
+
+		vdd-s1-supply = <&vph_pwr>;
+		vdd-s2-supply = <&vph_pwr>;
+		vdd-s3-supply = <&vph_pwr>;
+		vdd-s4-supply = <&vph_pwr>;
+
+		vreg_s3c_0p6: smps3 {
+			regulator-min-microvolt = <600000>;
+			regulator-max-microvolt = <600000>;
+		};
+	};
 };
 
 /* Camera subsystem (CSIPHY0=wide, CSIPHY1=narrow, CSIPHY2=cabin) */
@@ -587,9 +603,9 @@
 	};
 };
 
+/* Unused on mici (fastrpc is blacklisted; modeld runs on Adreno 630) */
 &cdsp_pas {
-	firmware-name = "cdsp.mdt";
-	status = "okay";
+	status = "disabled";
 };
 
 &gcc {
@@ -600,7 +616,7 @@
 			   <GCC_LPASS_SWAY_CLK>;
 };
 
-/* QUPv3 GENI operates in FIFO mode without GPI DMA */
+/* Keep QUPv3 GENI in safe FIFO mode (do not risk SPI0 Panda until GPI DMA is verified) */
 &gpi_dma0 {
 	status = "disabled";
 };
@@ -903,6 +919,11 @@
 };
 
 &soc {
+	restart@c264000 {
+		compatible = "qcom,pshold";
+		reg = <0 0x0c264000 0 0x4>;
+	};
+
 	tcsr_regs_2: syscon@1fc0000 {
 		compatible = "qcom,sdm845-tcsr", "syscon";
 		reg = <0 0x01fc0000 0 0x30000>;
@@ -1161,6 +1182,8 @@
 
 	vdda-phy-supply = <&vreg_l1a_0p875>;
 	vdda-pll-supply = <&vreg_l26a_1p2>;
+	vdda-phy-max-microamp = <62900>;
+	vdda-pll-max-microamp = <18300>;
 };
 
 /* External USB-C port (a600000.usb, ADB + NCM gadget) */

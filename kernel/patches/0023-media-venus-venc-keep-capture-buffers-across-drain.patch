@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: comma <comma@comma.ai>
+Date: Thu, 17 Dec 2026 08:53:15 +0000
+Subject: [PATCH] media: venus: venc: keep capture buffers across encoder drain
+
+Capture buffers can be requeued after firmware completes EOS but before
+userspace dequeues LAST. Returning them empty in VENUS_ENC_STATE_STOPPED
+leaves empty completions with zero timestamps after START, breaking frame
+reconciliation in encoderd.
+
+Only short-circuit OUTPUT buffers in VENUS_ENC_STATE_STOPPED and keep
+capture buffers queued for firmware when encoding resumes.
+---
+ drivers/media/platform/qcom/venus/venc.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/platform/qcom/venus/venc.c b/drivers/media/platform/qcom/venus/venc.c
+index 2815a92..517f157 100644
+--- a/drivers/media/platform/qcom/venus/venc.c
++++ b/drivers/media/platform/qcom/venus/venc.c
+@@ -1353,7 +1353,9 @@ static void venc_vb2_buf_queue(struct vb2_buffer *vb)
+ 
+ 	mutex_lock(&inst->lock);
+ 
+-	if (inst->enc_state == VENUS_ENC_STATE_STOPPED) {
++	/* Capture buffers queued after EOS are needed when encoding resumes. */
++	if (inst->enc_state == VENUS_ENC_STATE_STOPPED &&
++	    V4L2_TYPE_IS_OUTPUT(vb->type)) {
+ 		vbuf->sequence = inst->sequence_cap++;
+ 		vbuf->field = V4L2_FIELD_NONE;
+ 		vb2_set_plane_payload(vb, 0, 0);

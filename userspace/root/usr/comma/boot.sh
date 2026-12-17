@@ -147,8 +147,9 @@ function mount_home {
 # start_subsystems
 # Mainline Linux remoteproc & Qualcomm driver bring-up (replaces downstream msm_subsys).
 # Loads modular drivers after /firmware is mounted, enables remoteproc crash recovery,
-# and starts ADSP/CDSP if offline. The modem remoteproc (4080000.remoteproc / mss) is
-# intentionally left for wifi.sh + rmtfs -P -r -s after EFS/TFTP/PD-mapper are ready.
+# and starts ADSP if offline (CDSP is disabled in DTS on mici). The modem remoteproc
+# (4080000.remoteproc / mss) is intentionally left for wifi.sh + rmtfs -P -r -s after
+# EFS/TFTP/PD-mapper are ready.
 function start_subsystems {
   set +e
   wait_mount /firmware || return 0
@@ -171,7 +172,7 @@ function start_subsystems {
     fi
   done
 
-  # Boot ADSP and CDSP if they were not auto-booted by qcom_q6v5_pas.
+  # Boot ADSP if it was not auto-booted by qcom_q6v5_pas (CDSP is disabled on mici).
   local started=()
   for rp in /sys/class/remoteproc/remoteproc*; do
     name=$(cat "$rp/name" 2>/dev/null || true)
@@ -181,7 +182,7 @@ function start_subsystems {
         # Owned by wifi.sh + rmtfs -s after EFS partitions and QRTR daemons are up.
         continue
         ;;
-      *adsp*|*cdsp*)
+      *adsp*)
         if [ "$state" = "offline" ] && [ -w "$rp/state" ]; then
           echo "remoteproc: starting $name ($rp)"
           if echo start > "$rp/state" 2>/dev/null; then
