@@ -1,0 +1,603 @@
+From: Sunnypilot C4 Mainline <dev@sunnypilot.local>
+Subject: [PATCH] media: qcom: camss: support concurrent per-port CSID IPP + on-demand RDI streaming
+
+Enable concurrent HW PIX (IPP) and on-demand RDI0 raw Bayer streaming from the
+same CSIPHY/CSID/VFE on Titan 170 (SDM845):
+- Track per-port CSID active stream bitmask (active_vc) and add Gen2
+  configure_port() so starting/stopping RDI0 configures/halts only that port
+  without re-programming CSI2 RX or disturbing an active IPP (PIX) stream.
+- Refcount CSIPHY stream_count so the shared MIPI D-PHY and upstream camera
+  sensor only stream on/off on 0->1 and 1->0 transitions.
+- Latch VFE WM_CFG=0 via shadow reg_update (RUP) + wait for completion at the
+  next SOF when stopping a concurrent line so repeated RDI0 start/stop cycles
+  never leave a write master mid-frame or trigger STATUS0_VIOLATION on restart.
+- Avoid rewriting global VFE bus registers while a concurrent line is streaming,
+  explicitly initialize per-WM RDI registers, and clear output->buf[0]/buf[1]
+  in vfe_flush_buffers() so repeated RDI0 cycles never double-complete buffers.
+
+diff --git a/drivers/media/platform/qcom/camss/camss-csid.h b/drivers/media/platform/qcom/camss/camss-csid.h
+--- a/drivers/media/platform/qcom/camss/camss-csid.h
++++ b/drivers/media/platform/qcom/camss/camss-csid.h
+@@ -11,6 +11,7 @@
+ #define QC_MSM_CAMSS_CSID_H
+ 
+ #include <linux/clk.h>
++#include <linux/mutex.h>
+ #include <linux/interrupt.h>
+ #include <media/media-entity.h>
+ #include <media/v4l2-ctrls.h>
+@@ -80,6 +81,8 @@
+ 	 * @csid: CSID device
+ 	 */
+ 	void (*configure_stream)(struct csid_device *csid, u8 enable);
++	void (*configure_port)(struct csid_device *csid, u8 port, u8 enable,
++			       bool configure_rx);
+ 
+ 	/*
+ 	 * configure_testgen_pattern - Validates and configures output pattern mode
+@@ -162,6 +165,8 @@
+ 	struct completion reset_complete;
+ 	struct csid_testgen_config testgen;
+ 	bool tpg_linked;
++	struct mutex stream_lock;
++	u32 active_vc;
+ 	struct csid_phy_config phy;
+ 	struct v4l2_mbus_framefmt fmt[MSM_CSID_PADS_NUM];
+ 	struct v4l2_rect ipp_crop;
+@@ -207,6 +212,10 @@
+ 
+ void msm_csid_get_csid_id(struct media_entity *entity, u8 *id);
+ 
++bool msm_csid_is_entity(const struct media_entity *entity);
++
++int msm_csid_set_stream_port(struct v4l2_subdev *sd, u8 port, int enable);
++
+ extern const char * const csid_testgen_modes[];
+ 
+ extern const struct csid_formats csid_formats_4_1;
+diff --git a/drivers/media/platform/qcom/camss/camss-csid.c b/drivers/media/platform/qcom/camss/camss-csid.c
+--- a/drivers/media/platform/qcom/camss/camss-csid.c
++++ b/drivers/media/platform/qcom/camss/camss-csid.c
+@@ -785,6 +785,58 @@
+ 	return 0;
+ }
+ 
++int msm_csid_set_stream_port(struct v4l2_subdev *sd, u8 port, int enable)
++{
++	struct csid_device *csid = v4l2_get_subdevdata(sd);
++	int ret = 0;
++
++	if (!csid->res->hw_ops->configure_port ||
++	    port >= MSM_CSID_MAX_SRC_STREAMS)
++		return csid_set_stream(sd, enable);
++
++	mutex_lock(&csid->stream_lock);
++	if (enable) {
++		bool first = (csid->active_vc == 0);
++
++		if (csid->active_vc & BIT(port)) {
++			mutex_unlock(&csid->stream_lock);
++			return 0;
++		}
++		if (first) {
++			if (csid->testgen.nmodes != CSID_PAYLOAD_MODE_DISABLED) {
++				ret = v4l2_ctrl_handler_setup(&csid->ctrls);
++				if (ret < 0) {
++					dev_err(csid->camss->dev,
++						"could not sync v4l2 controls: %d\n", ret);
++					mutex_unlock(&csid->stream_lock);
++					return ret;
++				}
++			}
++			if (!csid->testgen.enabled &&
++			    !media_pad_remote_pad_first(&csid->pads[MSM_CSID_PAD_SINK])) {
++				mutex_unlock(&csid->stream_lock);
++				return -ENOLINK;
++			}
++		}
++		csid->res->hw_ops->configure_port(csid, port, 1, first);
++		csid->active_vc |= BIT(port);
++		csid->phy.need_vc_update = false;
++	} else {
++		if (!(csid->active_vc & BIT(port))) {
++			mutex_unlock(&csid->stream_lock);
++			return 0;
++		}
++		csid->active_vc &= ~BIT(port);
++		csid->res->hw_ops->configure_port(csid, port, 0,
++						  csid->active_vc == 0);
++		if (csid->active_vc == 0)
++			csid->phy.need_vc_update = true;
++	}
++	mutex_unlock(&csid->stream_lock);
++
++	return 0;
++}
++
+ /*
+  * __csid_get_format - Get pointer to format structure
+  * @csid: CSID device
+@@ -1244,6 +1296,8 @@
+ 	csid->camss = camss;
+ 	csid->id = id;
+ 	csid->res = &res->csid;
++	mutex_init(&csid->stream_lock);
++	csid->active_vc = 0;
+ 
+ 	if (dev_WARN_ONCE(dev, !csid->res->parent_dev_ops,
+ 			  "Error: CSID depends on VFE/IFE device ops!\n")) {
+@@ -1490,6 +1544,11 @@
+ 	.link_validate = v4l2_subdev_link_validate,
+ };
+ 
++bool msm_csid_is_entity(const struct media_entity *entity)
++{
++	return entity && entity->ops == &csid_media_ops;
++}
++
+ /*
+  * msm_csid_register_entity - Register subdev node for CSID module
+  * @csid: CSID device
+diff --git a/drivers/media/platform/qcom/camss/camss-csid-gen2.c b/drivers/media/platform/qcom/camss/camss-csid-gen2.c
+--- a/drivers/media/platform/qcom/camss/camss-csid-gen2.c
++++ b/drivers/media/platform/qcom/camss/camss-csid-gen2.c
+@@ -442,6 +442,76 @@
+ 	writel_relaxed(val, csid->base + CSID_RDI_CFG0(port));
+ }
+ 
++static void csid_configure_port(struct csid_device *csid, u8 port,
++				u8 enable, bool configure_rx)
++{
++	struct csid_testgen_config *tg = &csid->testgen;
++	u32 val;
++
++	if (enable) {
++		if (tg->enabled)
++			__csid_configure_testgen(csid, 1, port, 0);
++
++		if (!csid_is_lite(csid) && port == VFE_LINE_PIX) {
++			if (!configure_rx &&
++			    (readl_relaxed(csid->base + CSID_IPP_CFG0) &
++			     BIT(IPP_CFG0_ENABLE))) {
++				__csid_ctrl_ipp(csid, 1);
++			} else {
++				__csid_configure_ipp_stream(csid, 1, 0);
++				if (configure_rx)
++					__csid_configure_rx(csid, &csid->phy, 0);
++				__csid_ctrl_ipp(csid, 1);
++			}
++		} else {
++			if (!configure_rx &&
++			    (readl_relaxed(csid->base + CSID_RDI_CFG0(port)) &
++			     BIT(RDI_CFG0_ENABLE))) {
++				/*
++				 * Port was kept enabled and cleanly halted at a
++				 * frame boundary while CSI2 RX stayed active;
++				 * resume at the next frame boundary without
++				 * re-toggling RDI_CFG0_ENABLE mid-stream.
++				 */
++				__csid_ctrl_rdi(csid, 1, port);
++			} else {
++				__csid_configure_rdi_stream(csid, 1, port, 0);
++				if (configure_rx)
++					__csid_configure_rx(csid, &csid->phy, 0);
++				__csid_ctrl_rdi(csid, 1, port);
++			}
++		}
++		wmb();
++		return;
++	}
++
++	if (tg->enabled)
++		__csid_configure_testgen(csid, 0, port, 0);
++
++	if (!csid_is_lite(csid) && port == VFE_LINE_PIX) {
++		__csid_ctrl_ipp(csid, 0);
++		if (configure_rx) {
++			val = readl_relaxed(csid->base + CSID_IPP_CFG0);
++			val &= ~BIT(IPP_CFG0_ENABLE);
++			writel_relaxed(val, csid->base + CSID_IPP_CFG0);
++		}
++	} else {
++		__csid_ctrl_rdi(csid, 0, port);
++		/*
++		 * While another port on this CSID remains active, leave
++		 * RDI_CFG0_ENABLE set so HALT_AT_FRAME_BOUNDARY finishes the
++		 * in-flight frame and emits EOF cleanly instead of truncating
++		 * the packet stream mid-frame into VFE RDI.
++		 */
++		if (configure_rx) {
++			val = readl_relaxed(csid->base + CSID_RDI_CFG0(port));
++			val &= ~BIT(RDI_CFG0_ENABLE);
++			writel_relaxed(val, csid->base + CSID_RDI_CFG0(port));
++		}
++	}
++	wmb();
++}
++
+ static void csid_configure_stream(struct csid_device *csid, u8 enable)
+ {
+ 	struct csid_testgen_config *tg = &csid->testgen;
+@@ -559,6 +629,7 @@
+ 
+ const struct csid_hw_ops csid_ops_gen2 = {
+ 	.configure_stream = csid_configure_stream,
++	.configure_port = csid_configure_port,
+ 	.configure_testgen_pattern = csid_configure_testgen_pattern,
+ 	.hw_version = csid_hw_version,
+ 	.isr = csid_isr,
+diff --git a/drivers/media/platform/qcom/camss/camss-csiphy.h b/drivers/media/platform/qcom/camss/camss-csiphy.h
+--- a/drivers/media/platform/qcom/camss/camss-csiphy.h
++++ b/drivers/media/platform/qcom/camss/camss-csiphy.h
+@@ -11,6 +11,7 @@
+ #define QC_MSM_CAMSS_CSIPHY_H
+ 
+ #include <linux/clk.h>
++#include <linux/mutex.h>
+ #include <linux/interrupt.h>
+ #include <media/media-entity.h>
+ #include <media/v4l2-device.h>
+@@ -110,6 +111,8 @@
+ 	u32 timer_clk_rate;
+ 	struct regulator_bulk_data *supplies;
+ 	int num_supplies;
++	struct mutex stream_lock;
++	int stream_count;
+ 	struct csiphy_config cfg;
+ 	struct v4l2_mbus_framefmt fmt[MSM_CSIPHY_PADS_NUM];
+ 	const struct csiphy_subdev_resources *res;
+@@ -127,6 +130,11 @@
+ 
+ void msm_csiphy_unregister_entity(struct csiphy_device *csiphy);
+ 
++bool msm_csiphy_is_entity(const struct media_entity *entity);
++
++int msm_csiphy_set_stream_ref(struct v4l2_subdev *sd, int enable,
++			      bool *transitioned);
++
+ extern const struct csiphy_formats csiphy_formats_8x16;
+ extern const struct csiphy_formats csiphy_formats_8x96;
+ extern const struct csiphy_formats csiphy_formats_sdm845;
+diff --git a/drivers/media/platform/qcom/camss/camss-csiphy.c b/drivers/media/platform/qcom/camss/camss-csiphy.c
+--- a/drivers/media/platform/qcom/camss/camss-csiphy.c
++++ b/drivers/media/platform/qcom/camss/camss-csiphy.c
+@@ -332,6 +332,40 @@
+ 	return ret;
+ }
+ 
++int msm_csiphy_set_stream_ref(struct v4l2_subdev *sd, int enable,
++			      bool *transitioned)
++{
++	struct csiphy_device *csiphy = v4l2_get_subdevdata(sd);
++	int ret = 0;
++
++	if (transitioned)
++		*transitioned = false;
++
++	mutex_lock(&csiphy->stream_lock);
++	if (enable) {
++		if (csiphy->stream_count == 0) {
++			ret = csiphy_set_stream(sd, 1);
++			if (ret < 0) {
++				mutex_unlock(&csiphy->stream_lock);
++				return ret;
++			}
++			if (transitioned)
++				*transitioned = true;
++		}
++		csiphy->stream_count++;
++	} else if (csiphy->stream_count > 0) {
++		csiphy->stream_count--;
++		if (csiphy->stream_count == 0) {
++			csiphy_set_stream(sd, 0);
++			if (transitioned)
++				*transitioned = true;
++		}
++	}
++	mutex_unlock(&csiphy->stream_lock);
++
++	return 0;
++}
++
+ /*
+  * __csiphy_get_format - Get pointer to format structure
+  * @csiphy: CSIPHY device
+@@ -592,6 +626,8 @@
+ 	csiphy->id = id;
+ 	csiphy->cfg.combo_mode = 0;
+ 	csiphy->res = &res->csiphy;
++	mutex_init(&csiphy->stream_lock);
++	csiphy->stream_count = 0;
+ 
+ 	ret = csiphy->res->hw_ops->init(csiphy);
+ 	if (ret)
+@@ -773,6 +809,11 @@
+ 	.link_validate = v4l2_subdev_link_validate,
+ };
+ 
++bool msm_csiphy_is_entity(const struct media_entity *entity)
++{
++	return entity && entity->ops == &csiphy_media_ops;
++}
++
+ /*
+  * msm_csiphy_register_entity - Register subdev node for CSIPHY module
+  * @csiphy: CSIPHY device
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe.c b/drivers/media/platform/qcom/camss/camss-vfe.c
+--- a/drivers/media/platform/qcom/camss/camss-vfe.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe.c
+@@ -892,12 +892,42 @@
+ 	struct vfe_output *output = &line->output;
+ 	unsigned long flags;
+ 	unsigned int i;
++	bool wait_rup;
+ 
+ 	spin_lock_irqsave(&vfe->output_lock, flags);
++	/*
++	 * When another line on this VFE (e.g. PIX) remains active, vfe_disable()
++	 * will not issue a global VFE reset. Latch WM_CFG=0 cleanly via a
++	 * shadow register update (RUP) at the next SOF before tearing down CSID
++	 * and unmapping buffers, preventing mid-frame bus violations on restart.
++	 */
++	wait_rup = (vfe->stream_count > 1 && vfe->res->hw_ops->reg_update);
+ 	for (i = 0; i < output->wm_num; i++)
+ 		vfe->res->hw_ops->vfe_wm_stop(vfe, output->wm_idx[i]);
+-	output->gen2.active_num = 0;
++	if (wait_rup) {
++		output->state = VFE_OUTPUT_RESERVED;
++		reinit_completion(&output->reg_update);
++		output->wait_reg_update = 1;
++		vfe->res->hw_ops->reg_update(vfe, line->id);
++	} else {
++		output->gen2.active_num = 0;
++	}
+ 	spin_unlock_irqrestore(&vfe->output_lock, flags);
++
++	if (wait_rup) {
++		unsigned long time;
++
++		time = wait_for_completion_timeout(&output->reg_update,
++						   msecs_to_jiffies(80));
++		if (!time)
++			dev_warn(vfe->camss->dev,
++				 "VFE%u: line %d stop RUP timeout\n",
++				 vfe->id, line->id);
++		spin_lock_irqsave(&vfe->output_lock, flags);
++		output->wait_reg_update = 0;
++		output->gen2.active_num = 0;
++		spin_unlock_irqrestore(&vfe->output_lock, flags);
++	}
+ }
+ 
+ /*
+@@ -1265,11 +1295,15 @@
+ 
+ 	vfe_buf_flush_pending(output, state);
+ 
+-	if (output->buf[0])
++	if (output->buf[0]) {
+ 		vb2_buffer_done(&output->buf[0]->vb.vb2_buf, state);
++		output->buf[0] = NULL;
++	}
+ 
+-	if (output->buf[1])
++	if (output->buf[1]) {
+ 		vb2_buffer_done(&output->buf[1]->vb.vb2_buf, state);
++		output->buf[1] = NULL;
++	}
+ 
+ 	if (output->last_buffer) {
+ 		vb2_buffer_done(&output->last_buffer->vb.vb2_buf, state);
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe-17x.c b/drivers/media/platform/qcom/camss/camss-vfe-17x.c
+--- a/drivers/media/platform/qcom/camss/camss-vfe-17x.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe-17x.c
+@@ -976,23 +976,30 @@
+ 		&line->video_out.active_fmt.fmt.pix_mp;
+ 	u32 val;
+ 
+-	/* Set Debug Registers */
+-	val = DEBUG_STATUS_CFG_STATUS0(1) |
+-	      DEBUG_STATUS_CFG_STATUS0(7);
+-	writel_relaxed(val, vfe->base + VFE_BUS_WM_DEBUG_STATUS_CFG);
+-
+-	/* BUS_WM_INPUT_IF_ADDR_SYNC_FRAME_HEADER */
+-	writel_relaxed(0, vfe->base + VFE_BUS_WM_ADDR_SYNC_FRAME_HEADER);
+-
+-	/* no clock gating at bus input */
+-	val = WM_CGC_OVERRIDE_ALL;
+-	writel_relaxed(val, vfe->base + VFE_BUS_WM_CGC_OVERRIDE);
+-
+-	writel_relaxed(0x0, vfe->base + VFE_BUS_WM_TEST_BUS_CTRL);
+-
+-	/* if addr_no_sync has default value then config the addr no sync reg */
+-	val = WM_ADDR_NO_SYNC_DEFAULT_VAL;
+-	writel_relaxed(val, vfe->base + VFE_BUS_WM_ADDR_SYNC_NO_SYNC);
++	/*
++	 * Global VFE bus registers only need programming when the first line on
++	 * this VFE starts; avoid touching them while a concurrent PIX/RDI line
++	 * is already actively streaming.
++	 */
++	if (vfe->stream_count <= 1) {
++		/* Set Debug Registers */
++		val = DEBUG_STATUS_CFG_STATUS0(1) |
++		      DEBUG_STATUS_CFG_STATUS0(7);
++		writel_relaxed(val, vfe->base + VFE_BUS_WM_DEBUG_STATUS_CFG);
++
++		/* BUS_WM_INPUT_IF_ADDR_SYNC_FRAME_HEADER */
++		writel_relaxed(0, vfe->base + VFE_BUS_WM_ADDR_SYNC_FRAME_HEADER);
++
++		/* no clock gating at bus input */
++		val = WM_CGC_OVERRIDE_ALL;
++		writel_relaxed(val, vfe->base + VFE_BUS_WM_CGC_OVERRIDE);
++
++		writel_relaxed(0x0, vfe->base + VFE_BUS_WM_TEST_BUS_CTRL);
++
++		/* if addr_no_sync has default value then config the addr no sync reg */
++		val = WM_ADDR_NO_SYNC_DEFAULT_VAL;
++		writel_relaxed(val, vfe->base + VFE_BUS_WM_ADDR_SYNC_NO_SYNC);
++	}
+ 
+ 	writel_relaxed(0xf, vfe->base + VFE_BUS_WM_BURST_LIMIT(wm));
+ 
+@@ -1039,6 +1046,10 @@
+ 		return;
+ 	}
+ 
++	writel_relaxed(0, vfe->base + VFE_BUS_WM_HEADER_ADDR(wm));
++	writel_relaxed(0, vfe->base + VFE_BUS_WM_HEADER_CFG(wm));
++	writel_relaxed(0, vfe->base + VFE_BUS_WM_IMAGE_ADDR_OFFSET(wm));
++
+ 	val = WM_BUFFER_DEFAULT_WIDTH;
+ 	writel_relaxed(val, vfe->base + VFE_BUS_WM_BUFFER_WIDTH_CFG(wm));
+ 
+@@ -1052,6 +1063,12 @@
+ 	val = WM_STRIDE_DEFAULT_STRIDE;
+ 	writel_relaxed(val, vfe->base + VFE_BUS_WM_STRIDE(wm));
+ 
++	writel_relaxed(0, vfe->base + VFE_BUS_WM_UBWC_MODE_CFG_0(wm));
++	writel_relaxed(0, vfe->base + VFE_BUS_WM_IRQ_SUBSAMPLE_PERIOD(wm));
++	writel_relaxed(1, vfe->base + VFE_BUS_WM_IRQ_SUBSAMPLE_PATTERN(wm));
++	writel_relaxed(0, vfe->base + VFE_BUS_WM_FRAMEDROP_PERIOD(wm));
++	writel_relaxed(1, vfe->base + VFE_BUS_WM_FRAMEDROP_PATTERN(wm));
++
+ 	/* Enable WM */
+ 	val = 1 << WM_CFG_EN |
+ 	      MODE_MIPI_RAW << WM_CFG_MODE;
+@@ -1196,8 +1213,15 @@
+ 	if (vfe_bus_status[0] & (STATUS0_COMP_ERROR | STATUS0_COMP_OVERWRITE |
+ 				 STATUS0_OVERFLOW | STATUS0_VIOLATION))
+ 		dev_err_ratelimited(vfe->camss->dev,
+-				    "VFE%u: bus error status0=0x%08x\n",
+-				    vfe->id, vfe_bus_status[0]);
++				    "VFE%u: bus error status0=0x%08x viol=0x%08x r2070=0x%08x r2074=0x%08x wm0_cfg=0x%08x wm0_st=0x%08x/%08x rup=0x%08x\n",
++				    vfe->id, vfe_bus_status[0],
++				    readl_relaxed(vfe->base + 0x206c),
++				    readl_relaxed(vfe->base + 0x2070),
++				    readl_relaxed(vfe->base + 0x2074),
++				    readl_relaxed(vfe->base + VFE_BUS_WM_CFG(0)),
++				    readl_relaxed(vfe->base + VFE_BUS_WM_STATUS0(0)),
++				    readl_relaxed(vfe->base + VFE_BUS_WM_STATUS1(0)),
++				    readl_relaxed(vfe->base + VFE_REG_UPDATE_CMD));
+ 
+ 	if (!vfe_is_lite(vfe)) {
+ 		if (status0 & STATUS_0_CAMIF_REG_UPDATE)
+@@ -1365,18 +1389,24 @@
+ 
+ 	index = 0;
+ 	output->buf[0] = output->buf[1];
++	output->buf[1] = NULL;
+ 	if (output->buf[0])
+ 		index = 1;
+ 
+-	output->buf[index] = vfe_buf_get_pending(output);
++	if (output->state == VFE_OUTPUT_ON) {
++		output->buf[index] = vfe_buf_get_pending(output);
+ 
+-	if (output->buf[index]) {
+-		for (w = 0; w < output->wm_num; w++)
+-			vfe_wm_update(vfe, output->wm_idx[w],
+-				      output->buf[index]->addr[w], line);
+-		vfe_reg_update(vfe, line->id);
++		if (output->buf[index]) {
++			for (w = 0; w < output->wm_num; w++)
++				vfe_wm_update(vfe, output->wm_idx[w],
++					      output->buf[index]->addr[w], line);
++			vfe_reg_update(vfe, line->id);
++		} else {
++			output->gen2.active_num--;
++		}
+ 	} else {
+-		output->gen2.active_num--;
++		if (output->gen2.active_num)
++			output->gen2.active_num--;
+ 	}
+ 
+ 	spin_unlock_irqrestore(&vfe->output_lock, flags);
+diff --git a/drivers/media/platform/qcom/camss/camss-video.c b/drivers/media/platform/qcom/camss/camss-video.c
+--- a/drivers/media/platform/qcom/camss/camss-video.c
++++ b/drivers/media/platform/qcom/camss/camss-video.c
+@@ -292,6 +292,11 @@
+ 	struct media_entity *entity;
+ 	struct media_pad *pad;
+ 	struct v4l2_subdev *subdev;
++	struct v4l2_subdev *vfe_sd = NULL;
++	struct v4l2_subdev *csid_sd = NULL;
++	struct v4l2_subdev *csiphy_sd = NULL;
++	u8 csid_port = 0;
++	bool csiphy_started = false;
+ 	int ret;
+ 
+ 	ret = video_device_pipeline_alloc_start(vdev);
+@@ -317,13 +322,41 @@
+ 		entity = pad->entity;
+ 		subdev = media_entity_to_v4l2_subdev(entity);
+ 
+-		ret = v4l2_subdev_call(subdev, video, s_stream, 1);
+-		if (ret < 0 && ret != -ENOIOCTLCMD)
+-			goto error;
++		if (msm_csid_is_entity(entity)) {
++			u8 port = pad->index >= MSM_CSID_PAD_FIRST_SRC ?
++				  (pad->index - MSM_CSID_PAD_FIRST_SRC) : 0;
++
++			ret = msm_csid_set_stream_port(subdev, port, 1);
++			if (ret < 0)
++				goto error_unwind;
++			csid_sd = subdev;
++			csid_port = port;
++		} else if (msm_csiphy_is_entity(entity)) {
++			ret = msm_csiphy_set_stream_ref(subdev, 1, &csiphy_started);
++			if (ret < 0)
++				goto error_unwind;
++			csiphy_sd = subdev;
++			if (!csiphy_started)
++				break;
++		} else {
++			ret = v4l2_subdev_call(subdev, video, s_stream, 1);
++			if (ret < 0 && ret != -ENOIOCTLCMD)
++				goto error_unwind;
++			if (!vfe_sd && !csid_sd)
++				vfe_sd = subdev;
++		}
+ 	}
+ 
+ 	return 0;
+ 
++error_unwind:
++	if (csiphy_sd)
++		msm_csiphy_set_stream_ref(csiphy_sd, 0, NULL);
++	if (csid_sd)
++		msm_csid_set_stream_port(csid_sd, csid_port, 0);
++	if (vfe_sd)
++		v4l2_subdev_call(vfe_sd, video, s_stream, 0);
++
+ error:
+ 	video_device_pipeline_stop(vdev);
+ 
+@@ -355,12 +388,23 @@
+ 		entity = pad->entity;
+ 		subdev = media_entity_to_v4l2_subdev(entity);
+ 
+-		ret = v4l2_subdev_call(subdev, video, s_stream, 0);
++		if (msm_csid_is_entity(entity)) {
++			u8 port = pad->index >= MSM_CSID_PAD_FIRST_SRC ?
++				  (pad->index - MSM_CSID_PAD_FIRST_SRC) : 0;
++
++			ret = msm_csid_set_stream_port(subdev, port, 0);
++		} else if (msm_csiphy_is_entity(entity)) {
++			bool csiphy_stopped = false;
++
++			ret = msm_csiphy_set_stream_ref(subdev, 0, &csiphy_stopped);
++			if (!csiphy_stopped)
++				break;
++		} else {
++			ret = v4l2_subdev_call(subdev, video, s_stream, 0);
++		}
+ 
+-		if (ret) {
++		if (ret && ret != -ENOIOCTLCMD)
+ 			dev_err(video->camss->dev, "Video pipeline stop failed: %d\n", ret);
+-			return;
+-		}
+ 	}
+ 
+ 	video_device_pipeline_stop(vdev);
