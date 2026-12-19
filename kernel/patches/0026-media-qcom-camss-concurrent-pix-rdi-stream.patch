@@ -8,9 +8,12 @@ same CSIPHY/CSID/VFE on Titan 170 (SDM845):
   without re-programming CSI2 RX or disturbing an active IPP (PIX) stream.
 - Refcount CSIPHY stream_count so the shared MIPI D-PHY and upstream camera
   sensor only stream on/off on 0->1 and 1->0 transitions.
-- Latch VFE WM_CFG=0 via shadow reg_update (RUP) + wait for completion at the
-  next SOF when stopping a concurrent line so repeated RDI0 start/stop cycles
-  never leave a write master mid-frame or trigger STATUS0_VIOLATION on restart.
+- Drain active WM buffers (VFE_OUTPUT_STOPPING -> active_num == 0) before
+  latching WM_CFG=0 via shadow reg_update (RUP) at the next SOF when stopping
+  a concurrent line without a global VFE reset. On Titan 170,
+  VFE_BUS_WM_IMAGE_ADDR is a hardware address FIFO; disabling WM_CFG while
+  entries remain queued strands them across restarts and shifts DMA writes
+  behind vb2_buffer_done, causing live overwrites of dequeued buffers.
 - Avoid rewriting global VFE bus registers while a concurrent line is streaming,
   explicitly initialize per-WM RDI registers, and clear output->buf[0]/buf[1]
   in vfe_flush_buffers() so repeated RDI0 cycles never double-complete buffers.
@@ -326,13 +329,63 @@ diff --git a/drivers/media/platform/qcom/camss/camss-csiphy.c b/drivers/media/pl
 diff --git a/drivers/media/platform/qcom/camss/camss-vfe.c b/drivers/media/platform/qcom/camss/camss-vfe.c
 --- a/drivers/media/platform/qcom/camss/camss-vfe.c
 +++ b/drivers/media/platform/qcom/camss/camss-vfe.c
-@@ -892,12 +892,42 @@
+@@ -535,21 +535,37 @@
+ 
+ 	index = 0;
+ 	output->buf[0] = output->buf[1];
++	output->buf[1] = NULL;
+ 	if (output->buf[0])
+ 		index = 1;
+ 
+-	output->buf[index] = vfe_buf_get_pending(output);
++	if (output->state == VFE_OUTPUT_ON) {
++		output->buf[index] = vfe_buf_get_pending(output);
+ 
+-	if (output->buf[index]) {
+-		unsigned int w;
++		if (output->buf[index]) {
++			unsigned int w;
+ 
+-		for (w = 0; w < output->wm_num; w++)
+-			ops->vfe_wm_update(vfe, output->wm_idx[w],
+-					   output->buf[index]->addr[w],
+-					   line);
+-		ops->reg_update(vfe, line->id);
++			for (w = 0; w < output->wm_num; w++)
++				ops->vfe_wm_update(vfe, output->wm_idx[w],
++						   output->buf[index]->addr[w],
++						   line);
++			ops->reg_update(vfe, line->id);
++		} else {
++			output->gen2.active_num--;
++		}
+ 	} else {
+-		output->gen2.active_num--;
++		if (output->gen2.active_num)
++			output->gen2.active_num--;
++		if (output->state == VFE_OUTPUT_STOPPING &&
++		    output->gen2.active_num == 0) {
++			unsigned int w;
++
++			output->state = VFE_OUTPUT_RESERVED;
++			for (w = 0; w < output->wm_num; w++)
++				ops->vfe_wm_stop(vfe, output->wm_idx[w]);
++			output->wait_reg_update = 1;
++			ops->reg_update(vfe, line->id);
++		}
+ 	}
+ 
+ 	spin_unlock_irqrestore(&vfe->output_lock, flags);
+@@ -892,12 +908,63 @@
  	struct vfe_output *output = &line->output;
  	unsigned long flags;
  	unsigned int i;
 +	bool wait_rup;
  
  	spin_lock_irqsave(&vfe->output_lock, flags);
+-	for (i = 0; i < output->wm_num; i++)
+-		vfe->res->hw_ops->vfe_wm_stop(vfe, output->wm_idx[i]);
+-	output->gen2.active_num = 0;
 +	/*
 +	 * When another line on this VFE (e.g. PIX) remains active, vfe_disable()
 +	 * will not issue a global VFE reset. Latch WM_CFG=0 cleanly via a
@@ -340,15 +393,28 @@ diff --git a/drivers/media/platform/qcom/camss/camss-vfe.c b/drivers/media/platf
 +	 * and unmapping buffers, preventing mid-frame bus violations on restart.
 +	 */
 +	wait_rup = (vfe->stream_count > 1 && vfe->res->hw_ops->reg_update);
- 	for (i = 0; i < output->wm_num; i++)
- 		vfe->res->hw_ops->vfe_wm_stop(vfe, output->wm_idx[i]);
--	output->gen2.active_num = 0;
 +	if (wait_rup) {
-+		output->state = VFE_OUTPUT_RESERVED;
 +		reinit_completion(&output->reg_update);
-+		output->wait_reg_update = 1;
-+		vfe->res->hw_ops->reg_update(vfe, line->id);
++		if (output->gen2.active_num > 0) {
++			/*
++			 * Drain queued WM addresses to 0 before latching WM_CFG=0:
++			 * Titan 170 VFE_BUS_WM_IMAGE_ADDR is a HW address FIFO and
++			 * disabling WM while entries remain queued strands them across
++			 * concurrent restarts (shifting DMA writes behind vb2_buffer_done).
++			 */
++			output->state = VFE_OUTPUT_STOPPING;
++			output->wait_reg_update = 0;
++		} else {
++			output->state = VFE_OUTPUT_RESERVED;
++			for (i = 0; i < output->wm_num; i++)
++				vfe->res->hw_ops->vfe_wm_stop(vfe, output->wm_idx[i]);
++			output->wait_reg_update = 1;
++			vfe->res->hw_ops->reg_update(vfe, line->id);
++		}
 +	} else {
++		output->state = VFE_OUTPUT_RESERVED;
++		for (i = 0; i < output->wm_num; i++)
++			vfe->res->hw_ops->vfe_wm_stop(vfe, output->wm_idx[i]);
 +		output->gen2.active_num = 0;
 +	}
  	spin_unlock_irqrestore(&vfe->output_lock, flags);
@@ -357,12 +423,19 @@ diff --git a/drivers/media/platform/qcom/camss/camss-vfe.c b/drivers/media/platf
 +		unsigned long time;
 +
 +		time = wait_for_completion_timeout(&output->reg_update,
-+						   msecs_to_jiffies(80));
++						   msecs_to_jiffies(250));
 +		if (!time)
 +			dev_warn(vfe->camss->dev,
-+				 "VFE%u: line %d stop RUP timeout\n",
-+				 vfe->id, line->id);
++				 "VFE%u: line %d stop RUP timeout (state=%d active=%d)\n",
++				 vfe->id, line->id, output->state,
++				 output->gen2.active_num);
 +		spin_lock_irqsave(&vfe->output_lock, flags);
++		if (output->state == VFE_OUTPUT_STOPPING) {
++			for (i = 0; i < output->wm_num; i++)
++				vfe->res->hw_ops->vfe_wm_stop(vfe, output->wm_idx[i]);
++			vfe->res->hw_ops->reg_update(vfe, line->id);
++		}
++		output->state = VFE_OUTPUT_RESERVED;
 +		output->wait_reg_update = 0;
 +		output->gen2.active_num = 0;
 +		spin_unlock_irqrestore(&vfe->output_lock, flags);
@@ -370,7 +443,7 @@ diff --git a/drivers/media/platform/qcom/camss/camss-vfe.c b/drivers/media/platf
  }
  
  /*
-@@ -1265,11 +1295,15 @@
+@@ -1265,11 +1332,15 @@
  
  	vfe_buf_flush_pending(output, state);
  
@@ -481,7 +554,7 @@ diff --git a/drivers/media/platform/qcom/camss/camss-vfe-17x.c b/drivers/media/p
  
  	if (!vfe_is_lite(vfe)) {
  		if (status0 & STATUS_0_CAMIF_REG_UPDATE)
-@@ -1365,18 +1389,24 @@
+@@ -1365,18 +1389,32 @@
  
  	index = 0;
  	output->buf[0] = output->buf[1];
@@ -510,6 +583,14 @@ diff --git a/drivers/media/platform/qcom/camss/camss-vfe-17x.c b/drivers/media/p
 -		output->gen2.active_num--;
 +		if (output->gen2.active_num)
 +			output->gen2.active_num--;
++		if (output->state == VFE_OUTPUT_STOPPING &&
++		    output->gen2.active_num == 0) {
++			output->state = VFE_OUTPUT_RESERVED;
++			for (w = 0; w < output->wm_num; w++)
++				vfe_wm_stop(vfe, output->wm_idx[w]);
++			output->wait_reg_update = 1;
++			vfe_reg_update(vfe, line->id);
++		}
  	}
  
  	spin_unlock_irqrestore(&vfe->output_lock, flags);
