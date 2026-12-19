@@ -1,8 +1,12 @@
 [Unit]
-Description=Wi-Fi stack: modem subsystem and its daemons
+Description=Wi-Fi stack: mainline ath10k_snoc, modem remoteproc, and Qualcomm QRTR daemons
+After=boot.service
+Wants=boot.service
 
 [Service]
 ExecStart=/usr/comma/wifi.sh
+Restart=on-failure
+RestartSec=2
 
 [Install]
 WantedBy=multi-user.target

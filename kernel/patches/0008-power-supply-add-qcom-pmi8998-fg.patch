@@ -1,0 +1,22 @@
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -1202,4 +1202,12 @@ config MACSMC_POWER
+ 
+ 	  Say Y or M here if you have an Apple Silicon based Mac.
+ 
++config BATTERY_QCOM_PMI8998_FG
++	tristate "Qualcomm PMI8998 Fuel Gauge Gen3 telemetry driver"
++	depends on MFD_SPMI_PMIC && OF
++	select REGMAP_SPMI
++	help
++	  Expose PMI8998 Fuel Gauge Gen3 voltage and current telemetry
++	  as /sys/class/power_supply/bms for SoM power draw monitoring.
++
+ endif # POWER_SUPPLY
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -135,3 +135,4 @@ obj-$(CONFIG_CHARGER_QCOM_SMB2)	+= qcom_smbx.o
+ obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
+ obj-$(CONFIG_MACSMC_POWER)	+= macsmc-power.o
+ obj-$(CONFIG_CHARGER_MAX77759)	+= max77759_charger.o
++obj-$(CONFIG_BATTERY_QCOM_PMI8998_FG) += qcom-pmi8998-fg.o

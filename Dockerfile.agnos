@@ -4,40 +4,62 @@
 # ### Package  ##### #
 # ### Compilation ## #
 # ################## #
-FROM ubuntu:24.04 AS agnos-compiler
+FROM ubuntu:26.04 AS agnos-compiler
 
-RUN apt-get update && apt-get install -yq --no-install-recommends build-essential
+RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends build-essential
 
 # ADB daemon using the Android libraries already installed for Ubuntu's adb client.
 FROM agnos-compiler AS agnos-compiler-adbd
-RUN apt-get update && apt-get install -yq --no-install-recommends \
+RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
     ca-certificates curl clang android-libbase-dev android-libcutils-dev android-liblog-dev \
     android-libboringssl-dev libbrotli-dev libcap-dev liblz4-dev libprotobuf-dev protobuf-compiler \
     libsystemd-dev libzstd-dev
 COPY ./userspace/build_adbd.sh ./userspace/adbd-linux.patch /tmp/agnos/
 RUN /tmp/agnos/build_adbd.sh
 
-# Qualcomm graphics without Wayland or OpenCL runtime dependencies
-FROM agnos-compiler AS agnos-compiler-graphics
-RUN apt-get update && apt-get install -yq --no-install-recommends patchelf
-COPY ./userspace/graphics/ /tmp/agnos/graphics-src/
-RUN mkdir -p /tmp/agnos/graphics && \
-    cp /tmp/agnos/graphics-src/libgbm.so /tmp/agnos/graphics/ && \
-    cp /tmp/agnos/graphics-src/libeglSubDriverWayland.so.patched /tmp/agnos/graphics/libeglSubDriverWayland.so && \
-    cd /tmp/agnos/graphics && \
-    gcc -shared -fPIC -Os -s -Wall -Wextra -Werror -Wl,-z,defs -Wl,-z,relro,-z,now \
-      -Wl,-soname,libagnos-wayland-stubs.so -o libagnos-wayland-stubs.so /tmp/agnos/graphics-src/stubs.c && \
-    gcc -shared -fPIC -Os -s -Wall -Wextra -Werror -Wl,-z,defs -Wl,-z,relro,-z,now \
-      -Wl,-soname,libCB.so -o libCB.so /tmp/agnos/graphics-src/opencl_stubs.c && \
-    nm -D --defined-only libagnos-wayland-stubs.so | \
-      awk '$3 ~ /^agnos_/ { name = $3; sub(/^agnos_/, "", name); print name, $3 }' > /tmp/agnos/graphics-symbols.map && \
-    for lib in libgbm.so libeglSubDriverWayland.so; do \
-      patchelf --rename-dynamic-symbols /tmp/agnos/graphics-symbols.map \
-        --remove-needed libwayland-client.so.0 --remove-needed libwayland-server.so.0 \
-        --remove-needed libwayland-egl.so.1 --remove-needed libffi.so.6 \
-        --remove-needed libpcre.so.1 \
-        --add-needed libagnos-wayland-stubs.so "$lib" || exit 1; \
-    done
+# Build upstream linux-msm/tqftpserv (supports /readonly/vendor/firmware_mnt/image/
+# and serves mainline WCN3990 WLAN.HL.2.0-01387 wlanmdsp.mbn without modifying modem_a).
+FROM agnos-compiler AS agnos-compiler-tqftpserv
+RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
+      ca-certificates git python3 libqrtr-dev && \
+    git clone --depth 1 https://github.com/linux-msm/tqftpserv.git /tmp/tqftpserv-src && \
+    python3 -c 'from pathlib import Path; p=Path("/tmp/tqftpserv-src/translate.c"); s=p.read_text(); old="else if (!strncmp(path, READONLY_VENDOR_MNT_PATH, strlen(READONLY_VENDOR_MNT_PATH)))"; new="else if (strstr(path, \"wlanmdsp.mbn\") && access(\"/usr/lib/firmware/ath10k/WCN3990/hw1.0/wlanmdsp.mbn\", F_OK) == 0)\n\t\treturn open(\"/usr/lib/firmware/ath10k/WCN3990/hw1.0/wlanmdsp.mbn\", O_RDONLY);\n\telse if (!strncmp(path, READONLY_VENDOR_MNT_PATH, strlen(READONLY_VENDOR_MNT_PATH)))"; assert old in s; p.write_text(s.replace(old, new, 1))' && \
+    mkdir -p /tmp/agnos && \
+    gcc -O2 /tmp/tqftpserv-src/tqftpserv.c /tmp/tqftpserv-src/translate.c -lqrtr -o /tmp/agnos/tqftpserv && \
+    rm -rf /tmp/tqftpserv-src /var/lib/apt/lists/*
+
+# Build upstream PortAudio v19.7.0 with ALSA-only backend (Ubuntu 26.04's
+# portaudio19 fails Pa_Initialize() when no PulseAudio daemon is running).
+FROM agnos-compiler AS agnos-compiler-portaudio
+RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
+      ca-certificates curl libasound2-dev && \
+    curl -fsSL https://github.com/PortAudio/portaudio/archive/refs/tags/v19.7.0.tar.gz -o /tmp/pa.tar.gz && \
+    tar -xzf /tmp/pa.tar.gz -C /tmp && \
+    cd /tmp/portaudio-19.7.0 && \
+    ./configure --with-alsa --without-jack --without-oss --without-asihpi --disable-static --enable-shared && \
+    make -j"$(nproc)" && \
+    mkdir -p /tmp/agnos && \
+    cp -L lib/.libs/libportaudio.so.2.0.0 /tmp/agnos/libportaudio.so.2.0.0 && \
+    strip /tmp/agnos/libportaudio.so.2.0.0 && \
+    rm -rf /tmp/pa.tar.gz /tmp/portaudio-19.7.0 /var/lib/apt/lists/*
+
+# Extract only the mainline Qualcomm WCN3990 Wi-Fi, Bluetooth, and Adreno 630 firmware needed for SDM845.
+FROM --platform=$BUILDPLATFORM ubuntu:26.04 AS agnos-firmware
+RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
+    linux-firmware-qualcomm-graphics \
+    linux-firmware-qualcomm-wireless \
+    zstd && \
+    mkdir -p /tmp/fw/ath10k /tmp/fw/qcom /tmp/fw/qca && \
+    cp -aL /usr/lib/firmware/ath10k/WCN3990 /tmp/fw/ath10k/ && \
+    cp -aL /usr/lib/firmware/qcom/a630_* /tmp/fw/qcom/ && \
+    cp -aL /usr/lib/firmware/qca/crbtfw21.tlv* /usr/lib/firmware/qca/crnv21.bin* /tmp/fw/qca/ 2>/dev/null || true && \
+    find /tmp/fw -type f -name '*.zst' -exec zstd -q -d --rm {} + && \
+    rm -rf /var/lib/apt/lists/*
 
 # ################## #
 # ###### Base ###### #
@@ -60,7 +82,7 @@ RUN echo "resolvconf resolvconf/linkify-resolvconf boolean false" | debconf-set-
 COPY ./userspace/base_setup.sh ./userspace/openpilot_dependencies.sh /tmp/agnos/
 RUN /tmp/agnos/base_setup.sh
 
-# Install openpilot Python dependencies
+# Install openpilot Python dependencies (standalone managed Python 3.12 via uv)
 COPY ./userspace/openpilot_python_dependencies.sh /tmp/agnos/
 RUN /tmp/agnos/openpilot_python_dependencies.sh
 
@@ -69,14 +91,17 @@ RUN /tmp/agnos/openpilot_python_dependencies.sh
 # ################### #
 FROM agnos-base AS agnos
 
+ARG USERNAME=comma
+
 COPY --from=agnos-compiler-adbd /tmp/agnos/adbd /usr/comma/adbd
 COPY --from=agnos-compiler-adbd /tmp/adbd-build/packages/modules/adb/NOTICE /usr/share/doc/adbd/NOTICE
-COPY --from=agnos-compiler-graphics /tmp/agnos/graphics/ /usr/lib/aarch64-linux-gnu/
+COPY --from=agnos-compiler-tqftpserv /tmp/agnos/tqftpserv /usr/bin/tqftpserv
 
 # modem.service runs the packaged modem.py (AT + IPv4 PPP).
 # NetworkManager still requires libmm-glib0 for Wi-Fi/Ethernet operation.
-RUN apt-get update && \
-    apt-get install -yq --no-install-recommends \
+# Also install Mesa Rusticl OpenCL ICD for Adreno 630 GPU compute.
+RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
     python3 \
     python3-dev \
     libglib2.0-dev \
@@ -88,23 +113,33 @@ RUN apt-get update && \
     libsystemd0 \
     android-liblog \
     libjson-c5 \
-    patchelf \
+    mesa-opencl-icd \
+    ocl-icd-libopencl1 \
+    ocl-icd-opencl-dev \
     polkitd && \
     test ! -e /lib/systemd/system/ModemManager.service
 
 ARG XDG_DATA_HOME="/usr/local"
 
-# Install openpilot python packages
+# Install openpilot python packages into the managed Python 3.12 venv
 COPY ./userspace/uv /tmp/agnos/uv
-RUN source $XDG_DATA_HOME/venv/bin/activate && \
+RUN . $XDG_DATA_HOME/venv/bin/activate && \
     cd /tmp/agnos/uv && \
-    MAKEFLAGS="-j$(nproc)" UV_NO_CACHE=1 UV_PROJECT_ENVIRONMENT=$XDG_DATA_HOME/venv uv sync --frozen --inexact --compile-bytecode \
+    MAKEFLAGS="-j$(nproc)" UV_NO_CACHE=1 \
+    UV_PYTHON_INSTALL_DIR=/usr/local/uv/python \
+    UV_PYTHON_PREFERENCE=managed \
+    UV_PROJECT_ENVIRONMENT=$XDG_DATA_HOME/venv \
+    uv sync --frozen --inexact --compile-bytecode \
       --no-install-package msgq \
       --no-install-package opendbc \
       --no-install-package pandacan \
       --no-install-package rednose \
       --no-install-package teleoprtc \
       --no-install-package tinygrad
+
+# Rebuild comma-deps-raylib PLATFORM_COMMA native extensions for mainline Linux DRM dumb buffers
+COPY ./userspace/raylib_mainline_display.c ./userspace/build_raylib_mainline.sh /tmp/agnos/
+RUN bash /tmp/agnos/build_raylib_mainline.sh
 
 # Install nice to haves
 COPY ./userspace/install_extras.sh /tmp/agnos/
@@ -114,34 +149,67 @@ RUN /usr/comma/adbd --version
 # Root filesystem overlay, all files at their final paths.
 # tar keeps the ownership and permissions of existing directories, COPY resets them.
 # --mode=go-w makes the result independent of the umask of the checkout.
-RUN rm -r /etc/update-motd.d/*
+RUN rm -rf /etc/update-motd.d/*
 RUN --mount=type=bind,source=userspace/root,target=/tmp/agnos/root \
     set -o pipefail && \
     tar -C /tmp/agnos/root --owner=0 --group=0 --mode=go-w -cf - . | tar -C / --no-overwrite-dir -xf -
+# Repair git-symlink stubs (e.g. Windows checkouts with core.symlinks=false)
+# so rootfs overlay symlinks are always real symlinks inside the image.
+RUN set -e; \
+    for spec in \
+      "/usr/sbin/init:/usr/comma/init" \
+      "/usr/lib64/ld-linux-aarch64.so.1:/lib/ld-linux-aarch64.so.1" \
+      "/usr/lib/firmware/updates:/firmware/image" \
+      "/usr/comma/shims/pip3:pip" \
+      "/usr/lib/systemd/system/adbd.service.d/background.conf:/dev/null" \
+      "/usr/lib/systemd/system/boot.service.d/background.conf:/dev/null" \
+      "/usr/lib/systemd/system/comma.service.d/background.conf:/dev/null" \
+      "/usr/lib/systemd/system/magic.service.d/background.conf:/dev/null" \
+      "/system/rfs/msm/adsp/hlos:/data/persist/hlos_rfs/shared" \
+      "/system/rfs/msm/adsp/ramdumps:/data/tombstones/lpass" \
+      "/system/rfs/msm/adsp/readonly/firmware:/firmware" \
+      "/system/rfs/msm/adsp/readwrite:/data/persist/rfs/msm/adsp" \
+      "/system/rfs/msm/adsp/shared:/data/persist/rfs/shared" \
+      "/system/rfs/msm/mpss/hlos:/data/persist/hlos_rfs/shared" \
+      "/system/rfs/msm/mpss/ramdumps:/data/tombstones/modem" \
+      "/system/rfs/msm/mpss/readonly/firmware:/firmware" \
+      "/system/rfs/msm/mpss/readwrite:/data/persist/rfs/msm/mpss" \
+      "/system/rfs/msm/mpss/shared:/data/persist/rfs/shared"; do \
+      path="${spec%%:*}"; target="${spec#*:}"; \
+      if [ ! -L "$path" ]; then \
+        mkdir -p "$(dirname "$path")" && rm -f "$path" && ln -sfn "$target" "$path"; \
+      fi; \
+    done; \
+    test -L /sbin/init && test "$(readlink /sbin/init)" = "/usr/comma/init" && test -x /usr/comma/init
 # Compile the vendor Ghostty definition supplied by the root filesystem overlay.
 RUN tic -x -o /usr/share/terminfo /usr/share/terminfo/ghostty.terminfo && \
     rm /usr/share/terminfo/ghostty.terminfo
 # The standalone apps share their Python runtime and native libraries.
 RUN tar -xJf /usr/comma/agnos-apps.tar.xz -C /usr/comma && \
     rm /usr/comma/agnos-apps.tar.xz && \
+    install -m 755 "$XDG_DATA_HOME/venv/lib/python3.12/site-packages/raylib_nb/_raylib_comma.abi3.so" \
+      /usr/comma/agnos-apps/raylib_nb/_raylib_comma.so && \
     for app in setup reset updater; do ln -sfn agnos-apps/$app /usr/comma/$app; done
 COPY ./userspace/root/home/$USERNAME/.config/ /root/.config
 
-# These vendor libraries retain unused PCRE dependencies from their original GLib build.
-RUN cd /usr/lib/aarch64-linux-gnu && \
-    for lib in libdiag.so.1 libconfigdb.so.0 libqmi_cci.so.1 libxml.so.0 libqmi_client_qmux.so.1 libdsutils.so.1; do \
-      patchelf --remove-needed libpcre.so.1 "$lib" || exit 1; \
-    done && \
-    patchelf --replace-needed libjson-c.so.2 libjson-c.so.5 /usr/bin/pdmappersvc && \
-    apt-get purge -y patchelf
+# Install mainline WCN3990 Wi-Fi and Adreno 630 GPU firmware alongside /usr/lib/firmware/updates
+COPY --from=agnos-firmware /tmp/fw/ /usr/lib/firmware/
+COPY --from=agnos-compiler-portaudio /tmp/agnos/libportaudio.so.2.0.0 /usr/lib/aarch64-linux-gnu/libportaudio.so.2.0.0
 
 RUN chown -R $USERNAME: /home/$USERNAME
 RUN touch -r /lib/systemd/systemd /etc/fstab
 
-COPY ./output/linux-headers/include/ /usr/include/
+# Install mainline Linux UAPI headers and kernel modules
+COPY ./output/linux-headers.tar.gz ./output/modules.tar.gz /tmp/agnos/
+RUN mkdir -p /usr/include /usr/lib/modules && \
+    tar -xzf /tmp/agnos/linux-headers.tar.gz -C /usr/include/ && \
+    tar -xzf /tmp/agnos/modules.tar.gz -C /usr/lib/modules/ && \
+    rm -f /tmp/agnos/linux-headers.tar.gz /tmp/agnos/modules.tar.gz \
+          /usr/lib/modules/*/build /usr/lib/modules/*/source && \
+    for d in /usr/lib/modules/*; do \
+      if [ -d "$d" ]; then depmod "$(basename "$d")"; fi; \
+    done
 
-COPY ./userspace/irsc_util.c /tmp/agnos/
-RUN clang -O2 -Wall -Wextra -Werror -o /usr/bin/irsc_util /tmp/agnos/irsc_util.c && rm /tmp/agnos/irsc_util.c
 COPY ./userspace/screen.c /tmp/agnos/
 RUN clang -O2 -Wall -Wextra -Werror -o /usr/comma/screen /tmp/agnos/screen.c && chmod u+s /usr/comma/screen && rm /tmp/agnos/screen.c
 
@@ -151,34 +219,22 @@ RUN clang -O2 -o /home/$USERNAME/power_burn_max /tmp/agnos/power_burn_max.c \
     && chown $USERNAME: /home/$USERNAME/power_burn_max
 
 # Setup systemd services
-COPY ./userspace/services.sh /tmp/agnos
+COPY ./userspace/services.sh /tmp/agnos/
 RUN /tmp/agnos/services.sh
 
 # Prefer ipv4 over ipv6
 RUN echo "precedence ::ffff:0:0/96 100" >> /etc/gai.conf
 
-# Block incoming cellular traffic, including modem.py's PPP interface.
-# The SDM845 kernel supports xtables, not Ubuntu's default nftables backend.
-RUN update-alternatives --set iptables /usr/sbin/iptables-legacy && \
-    update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy
-
 # Setup hostname resolution for our custom hostname
-RUN sed -i 's/hosts:          files dns myhostname/hosts:          files myhostname dns/g' /etc/nsswitch.conf
+RUN sed -i -E 's/^(hosts:.*) dns myhostname/\1 myhostname dns/' /etc/nsswitch.conf
 
 COPY ./userspace/trim.sh /tmp/agnos/
 RUN /tmp/agnos/trim.sh
 
-# keep this last
-RUN ldconfig
-# ldconfig rewrites these SONAME links back to Mesa; raylib COMMA needs Adreno.
-RUN cd /usr/lib/aarch64-linux-gnu && \
-    test -f libEGL_adreno.so && \
-    test -f libGLESv2_adreno.so && \
-    install -m 755 libgbm.so /tmp/libgbm_adreno.so && \
-    ln -sf libEGL_adreno.so libEGL.so.1 && \
-    ln -sf libGLESv2_adreno.so libGLESv2.so.2 && \
-    rm -f libgbm.so.1 && \
-    mv /tmp/libgbm_adreno.so libgbm.so.1
+# Refresh shared library cache and verify Mesa Freedreno EGL/GBM/DRI stack is intact
+RUN ldconfig && \
+    test -f /usr/share/glvnd/egl_vendor.d/50_mesa.json && \
+    test -d /usr/lib/aarch64-linux-gnu/dri
 
 # Setup RO rootfs
 RUN mkdir -p /rwtmp
@@ -193,9 +249,10 @@ COPY VERSION /VERSION
 # #### Cleanup #### #
 # ################# #
 
-RUN rm -rf /usr/share/icons/* && \
+RUN rm -rf /tmp/agnos && \
+    rm -rf /usr/share/icons/* && \
     rm -rf /var/lib/apt/lists/* && \
-    rm -rf /home/$USERNAME/.cache && \
+    rm -rf /usr/default/home/$USERNAME/.cache /home/$USERNAME/.cache && \
     rm -rf /root/.cache && \
     apt-get clean
 
@@ -203,9 +260,9 @@ RUN rm -rf /usr/share/icons/* && \
 # ##### Image ###### #
 # ################## #
 # Build the system image in BuildKit, so only the sparse image leaves the builder.
-FROM --platform=$BUILDPLATFORM ubuntu:20.04 AS agnos-image-tools
-RUN apt-get update && \
-    apt-get install -yq --no-install-recommends \
+FROM --platform=$BUILDPLATFORM ubuntu:24.04 AS agnos-image-tools
+RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
     android-sdk-libsparse-utils \
     e2fsprogs \
     libcap2-bin \
@@ -213,10 +270,9 @@ RUN apt-get update && \
     && rm -rf /var/lib/apt/lists/*
 
 FROM agnos-image-tools AS agnos-image-build
-# the partition is 10G, but openpilot's updater didn't always handle the full size
-# openpilot fix, shipped in 0.9.8 (8/18/24): https://github.com/commaai/openpilot/pull/33320
-# Package-install helpers expand the read-only rootfs before writing.
-ARG ROOTFS_IMAGE_SIZE=2048M
+# Comma Four system_b partition is ~11.6 GiB; 3584M gives ample headroom for Ubuntu 26.04,
+# Mesa Freedreno, udev, managed Python 3.12, and mainline kernel modules while keeping sparse/zstd images small.
+ARG ROOTFS_IMAGE_SIZE=3584M
 ARG GIT_HASH
 ARG BUILD_DATETIME
 # Compress the image for remote builders, where the download is the bottleneck
@@ -227,10 +283,12 @@ RUN --mount=type=bind,from=agnos,target=/rootfs,rw \
     ln -sf /proc/sys/kernel/hostname etc/hostname && \
     printf "127.0.0.1    localhost.localdomain localhost\n127.0.0.1    comma\n" > etc/hosts && \
     ln -sf /run/systemd/resolve/stub-resolv.conf etc/resolv.conf && \
-    setcap cap_net_raw+ep bin/ping && \
+    setcap cap_net_raw+ep usr/bin/ping && \
+    test -L usr/sbin/init && test "$(readlink usr/sbin/init)" = "/usr/comma/init" && test -x usr/comma/init && \
+    test -L usr/lib64/ld-linux-aarch64.so.1 && test -L usr/lib/firmware/updates && \
     printf "%s\n%s\n" "$GIT_HASH" "$BUILD_DATETIME" > BUILD && \
     mkdir /out && \
-    mkfs.ext4 -q -d /rootfs /tmp/system.img $ROOTFS_IMAGE_SIZE && \
+    mkfs.ext4 -q -O ^orphan_file -d /rootfs /tmp/system.img $ROOTFS_IMAGE_SIZE && \
     img2simg /tmp/system.img /out/system.img && \
     rm /tmp/system.img && \
     if [ -n "$ZSTD" ]; then zstd -q -T0 -9 --rm /out/system.img; fi

@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 import argparse
 from contextlib import ExitStack
+import ctypes
 import fcntl
 import os
 from pathlib import Path
@@ -175,16 +176,80 @@ def boot_slot():
   raise ValueError('no boot slot in kernel command line')
 
 
+class _SgIoV4(ctypes.Structure):
+  _fields_ = [
+    ('guard', ctypes.c_int32),
+    ('protocol', ctypes.c_uint32),
+    ('subprotocol', ctypes.c_uint32),
+    ('request_len', ctypes.c_uint32),
+    ('request', ctypes.c_uint64),
+    ('request_tag', ctypes.c_uint64),
+    ('request_attr', ctypes.c_uint32),
+    ('request_priority', ctypes.c_uint32),
+    ('request_extra', ctypes.c_uint32),
+    ('max_response_len', ctypes.c_uint32),
+    ('response', ctypes.c_uint64),
+    ('dout_iovec_count', ctypes.c_uint32),
+    ('dout_xfer_len', ctypes.c_uint32),
+    ('din_iovec_count', ctypes.c_uint32),
+    ('din_xfer_len', ctypes.c_uint32),
+    ('dout_xferp', ctypes.c_uint64),
+    ('din_xferp', ctypes.c_uint64),
+    ('timeout', ctypes.c_uint32),
+    ('flags', ctypes.c_uint32),
+    ('usr_ptr', ctypes.c_uint64),
+    ('spare_in', ctypes.c_uint32),
+    ('driver_status', ctypes.c_uint32),
+    ('transport_status', ctypes.c_uint32),
+    ('device_status', ctypes.c_uint32),
+    ('retry_delay', ctypes.c_uint32),
+    ('info', ctypes.c_uint32),
+    ('duration', ctypes.c_uint32),
+    ('response_len', ctypes.c_uint32),
+    ('din_resid', ctypes.c_int32),
+    ('dout_resid', ctypes.c_int32),
+    ('generated_tag', ctypes.c_uint64),
+    ('spare_out', ctypes.c_uint32),
+    ('padding', ctypes.c_uint32),
+  ]
+
+
 def open_ufs_sg(stack):
-  # UFS_IOCTL_QUERY: u32 opcode, u8 idn, padding, u16 size, u32 value.
-  # https://github.com/commaai/agnos-kernel-sdm845/blob/8b0e4d289b246a5cc1b0484b25a3f9f8d4772544/include/uapi/scsi/ufs/ioctl.h
-  # Use the stable UFS LUN node.
+  # Prefer mainline Linux UFS BSG (/dev/bsg/ufs-bsg0) over downstream 4.9 UFS_IOCTL_QUERY.
+  bsg_nodes = sorted(Path('/dev/bsg').glob('ufs-bsg*')) if Path('/dev/bsg').is_dir() else []
+  if bsg_nodes:
+    return ('bsg', stack.enter_context(open(bsg_nodes[0], 'r+b', buffering=0)))
+  # Legacy fallback for downstream 4.9 kernels (UFS_IOCTL_QUERY on /dev/sg*).
   sg, = Path('/sys/class/block/sdb/device/scsi_generic').iterdir()
-  f = stack.enter_context(open(f'/dev/{sg.name}', 'r+b', buffering=0))
-  return f
+  return ('sg', stack.enter_context(open(f'/dev/{sg.name}', 'r+b', buffering=0)))
 
 
-def query_lun(f, value=None):
+def query_lun(ufs, value=None):
+  kind, f = ufs
+  if kind == 'bsg':
+    # SG_IO v4 UPIU_TRANSACTION_QUERY_REQ (0x16) for bBootLunEn (idn=0).
+    is_write = value is not None
+    req_buf = ctypes.create_string_buffer(36)
+    struct.pack_into('<I', req_buf, 0, 0x16)
+    struct.pack_into('BBBBBBBBBBH', req_buf, 4,
+                     0x16, 0, 0, 0,
+                     0, 0x81 if is_write else 0x01, 0, 0,
+                     0, 0, 0)
+    struct.pack_into('>BBBBHHIII', req_buf, 16,
+                     0x04 if is_write else 0x03, 0, 0, 0,
+                     0, 0, value or 0, 0, 0)
+    rsp_buf = ctypes.create_string_buffer(40)
+    hdr = _SgIoV4(
+      guard=ord('Q'), protocol=0, subprotocol=2,
+      request_len=len(req_buf), request=ctypes.addressof(req_buf),
+      max_response_len=len(rsp_buf), response=ctypes.addressof(rsp_buf),
+      timeout=5000,
+    )
+    fcntl.ioctl(f, 0x2285, hdr)
+    result = struct.unpack_from('<i', rsp_buf, 0)[0]
+    if result != 0 or hdr.driver_status or hdr.transport_status or hdr.device_status:
+      raise OSError(f'UFS BSG query failed (result={result}, drv={hdr.driver_status}, tr={hdr.transport_status}, dev={hdr.device_status})')
+    return struct.unpack_from('>I', rsp_buf, 28)[0]
   data = bytearray(struct.pack('<IBxHI', 3 if value is None else 4, 0, 4, value or 0))
   fcntl.ioctl(f, 0x5388, data, True)
   return struct.unpack_from('<I', data, 8)[0]

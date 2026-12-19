@@ -1,0 +1,80 @@
+Subject: [PATCH] Input: edt-ft5x06 - add FocalTech FT6336U support and touch_count sysfs attr
+
+Add OF and I2C device IDs for the 2-point FocalTech FT6336U touchscreen
+controller used on the Comma Four (mici), and expose a read-only
+touch_count sysfs attribute incremented on finger-down events for boot
+tap-reset detection.
+---
+diff --git a/drivers/input/touchscreen/edt-ft5x06.c b/drivers/input/touchscreen/edt-ft5x06.c
+index d0ab644..2c2c09f 100644
+--- a/drivers/input/touchscreen/edt-ft5x06.c
++++ b/drivers/input/touchscreen/edt-ft5x06.c
+@@ -14,6 +14,7 @@
+  *    http://www.glyn.com/Products/Displays
+  */
+ 
++#include <linux/atomic.h>
+ #include <linux/debugfs.h>
+ #include <linux/delay.h>
+ #include <linux/gpio/consumer.h>
+@@ -146,6 +147,7 @@ struct edt_ft5x06_ts_data {
+ 	enum edt_ver version;
+ 	unsigned int crc_errors;
+ 	unsigned int header_errors;
++	atomic64_t touch_count;
+ };
+ 
+ struct edt_i2c_chip_data {
+@@ -332,6 +334,9 @@ static irqreturn_t edt_ft5x06_ts_isr(int irq, void *dev_id)
+ 
+ 		id = (buf[2] >> 4) & 0x0f;
+ 
++		if (type == TOUCH_EVENT_DOWN)
++			atomic64_inc(&tsdata->touch_count);
++
+ 		input_mt_slot(tsdata->input, id);
+ 		if (input_mt_report_slot_state(tsdata->input, MT_TOOL_FINGER,
+ 					       type != TOUCH_EVENT_UP))
+@@ -566,6 +571,18 @@ static ssize_t crc_errors_show(struct device *dev,
+ 
+ static DEVICE_ATTR_RO(crc_errors);
+ 
++static ssize_t touch_count_show(struct device *dev,
++				struct device_attribute *attr, char *buf)
++{
++	struct i2c_client *client = to_i2c_client(dev);
++	struct edt_ft5x06_ts_data *tsdata = i2c_get_clientdata(client);
++
++	return sysfs_emit(buf, "%llu\n",
++			  (unsigned long long)atomic64_read(&tsdata->touch_count));
++}
++
++static DEVICE_ATTR_RO(touch_count);
++
+ static struct attribute *edt_ft5x06_attrs[] = {
+ 	&edt_ft5x06_attr_gain.dattr.attr,
+ 	&edt_ft5x06_attr_offset.dattr.attr,
+@@ -577,6 +594,7 @@ static struct attribute *edt_ft5x06_attrs[] = {
+ 	&dev_attr_fw_version.attr,
+ 	&dev_attr_header_errors.attr,
+ 	&dev_attr_crc_errors.attr,
++	&dev_attr_touch_count.attr,
+ 	NULL
+ };
+ ATTRIBUTE_GROUPS(edt_ft5x06);
+@@ -1511,6 +1529,7 @@ static const struct i2c_device_id edt_ft5x06_ts_id[] = {
+ 	{ .name = "ft5452", .driver_data = (long)&edt_ft5452_data },
+ 	/* Note no edt- prefix for compatibility with the ft6236.c driver */
+ 	{ .name = "ft6236", .driver_data = (long)&edt_ft6236_data },
++	{ .name = "ft6336u", .driver_data = (long)&edt_ft6236_data },
+ 	{ .name = "ft8201", .driver_data = (long)&edt_ft8201_data },
+ 	{ .name = "ft8716", .driver_data = (long)&edt_ft8716_data },
+ 	{ .name = "ft8719", .driver_data = (long)&edt_ft8719_data },
+@@ -1529,6 +1548,7 @@ static const struct of_device_id edt_ft5x06_of_match[] = {
+ 	{ .compatible = "focaltech,ft5452", .data = &edt_ft5452_data },
+ 	/* Note focaltech vendor prefix for compatibility with ft6236.c */
+ 	{ .compatible = "focaltech,ft6236", .data = &edt_ft6236_data },
++	{ .compatible = "focaltech,ft6336u", .data = &edt_ft6236_data },
+ 	{ .compatible = "focaltech,ft8201", .data = &edt_ft8201_data },
+ 	{ .compatible = "focaltech,ft8716", .data = &edt_ft8716_data },
+ 	{ .compatible = "focaltech,ft8719", .data = &edt_ft8719_data },

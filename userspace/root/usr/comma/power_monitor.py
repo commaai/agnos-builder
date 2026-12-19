@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 
 FN = "/var/tmp/power_watchdog"
 PARAM_FILE = "/data/params/d/LastAgnosPowerMonitorShutdown"
+TOUCH_EVENT_PATH = "/dev/input/by-path/platform-894000.i2c-event"
 THRESHOLD = timedelta(hours=1.0)
 timestamps = {}
 
@@ -29,18 +30,38 @@ def check_touches():
   event_format = "llHHi"
   event_size = struct.calcsize(event_format)
 
-  with open("/dev/input/by-path/platform-894000.i2c-event", "rb") as event_file:
-    fcntl.fcntl(event_file, fcntl.F_SETFL, os.O_NONBLOCK)
-    while True:
-      while (event := event_file.read(event_size)):
-        (sec, usec, etype, code, value) = struct.unpack(event_format, event)
-        if etype != 0 or code != 0 or value != 0:
-          timestamps['touch'] = time.monotonic()
-      time.sleep(60)
+  while True:
+    try:
+      with open(TOUCH_EVENT_PATH, "rb") as event_file:
+        fcntl.fcntl(event_file, fcntl.F_SETFL, os.O_NONBLOCK)
+        while True:
+          while (event := event_file.read(event_size)):
+            if len(event) == event_size:
+              (sec, usec, etype, code, value) = struct.unpack(event_format, event)
+              if etype != 0 or code != 0 or value != 0:
+                timestamps['touch'] = time.monotonic()
+          time.sleep(60)
+    except OSError as e:
+      print(f"Touch event device unavailable ({TOUCH_EVENT_PATH}): {e}; retrying in 5s")
+      time.sleep(5)
+    except Exception as e:
+      print(f"Touch monitor error: {e}; retrying in 5s")
+      time.sleep(5)
+
 
 def ssh_active():
-  p = subprocess.run("ss | grep ssh", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+  try:
+    r = subprocess.run(
+      ["ss", "-Htn", "state", "established", "(", "sport", "=", ":22", ")"],
+      capture_output=True, text=True, timeout=5,
+    )
+    if r.returncode == 0 and r.stdout.strip():
+      return True
+  except Exception:
+    pass
+  p = subprocess.run("ss | grep -qE '(:ssh|:22)\\b'", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
   return p.returncode == 0
+
 
 def write_param():
   try:
@@ -52,6 +73,7 @@ def write_param():
       os.fsync(f.fileno())
   except Exception as e:
     print(f"Failed to write param: {e}")
+
 
 if __name__ == "__main__":
   # we limit worst-case power usage when openpilot isn't managing it,

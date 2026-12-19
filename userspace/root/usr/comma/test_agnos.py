@@ -144,14 +144,23 @@ class TestAgnos(unittest.TestCase):
     self.assertEqual([f for f in os.listdir("/sys/fs/pstore") if f.startswith("dmesg-")], [])
 
   def test_subsystems(self):
-    for d in glob.glob("/sys/bus/msm_subsys/devices/*"):
-      with open(f"{d}/name") as f:
-        name = f.read().strip()
-      with open(f"{d}/crash_count") as f:
-        self.assertEqual(f.read().strip(), "0", name)
-      if name in ("adsp", "cdsp", "modem"):
-        with open(f"{d}/state") as f:
-          self.assertEqual(f.read().strip(), "ONLINE", name)
+    subsys = glob.glob("/sys/bus/msm_subsys/devices/*")
+    if subsys:
+      for d in subsys:
+        with open(f"{d}/name") as f:
+          name = f.read().strip()
+        with open(f"{d}/crash_count") as f:
+          self.assertEqual(f.read().strip(), "0", name)
+        if name in ("adsp", "cdsp", "modem"):
+          with open(f"{d}/state") as f:
+            self.assertEqual(f.read().strip(), "ONLINE", name)
+      return
+
+    rprocs = {}
+    for d in glob.glob("/sys/class/remoteproc/remoteproc*"):
+      rprocs[read(f"{d}/name")] = read(f"{d}/state")
+    for name in ("adsp", "4080000.remoteproc"):
+      self.assertEqual(rprocs.get(name), "running", name)
 
   def test_boot_slot(self):
     with open("/proc/cmdline") as f:

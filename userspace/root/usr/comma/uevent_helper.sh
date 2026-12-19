@@ -1,7 +1,7 @@
 #!/bin/sh
-# uevent-helper.service points the kernel at this, it runs for every uevent so keep it cheap
-# new nodes are root only. boot.sh sets up the rest once, these are the ones that can come and go after it:
-# USB and input devices, the modem's ports when it resets, and GPIOs exported later
+# uevent-helper.service points the kernel at this when CONFIG_UEVENT_HELPER is enabled
+# (skipped automatically on mainline Linux 7.0 where systemd-udevd handles device events).
+# Keep cheap: runs for every uevent when active.
 [ "$ACTION" = add ] || exit 0
 case "$SUBSYSTEM" in
   input)
@@ -11,6 +11,9 @@ case "$SUBSYSTEM" in
         chmod 666 "/dev/$DEVNAME"
         ;;
     esac
+    ;;
+  drm|dma_heap)
+    [ -e "/dev/$DEVNAME" ] && chgrp gpu "/dev/$DEVNAME" && chmod 660 "/dev/$DEVNAME"
     ;;
   usb)
     [ "$DEVTYPE" = usb_device ] && chmod 664 "/dev/$DEVNAME"

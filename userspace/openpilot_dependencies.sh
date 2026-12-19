@@ -1,5 +1,7 @@
 #!/bin/bash -e
 
+export DEBIAN_FRONTEND=noninteractive
+
 echo "Installing openpilot dependencies"
 
 # Install necessary libs

@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: comma <comma@comma.ai>
+Date: Thu, 17 Dec 2026 08:53:15 +0000
+Subject: [PATCH] media: venus: venc: report accepted capture size and honor
+ firmware bufreq
+
+Combine two Venus encoder capture buffer sizing fixes from vamOS (0026 + 0027):
+
+1. S_FMT preserves a requested capture sizeimage above the calculated
+   minimum, and queue_setup requires buffers of that size. Return the stored
+   inst->output_buf_size from G_FMT so applications do not allocate smaller
+   buffers after querying the selected format.
+2. Query HFI_BUFFER_OUTPUT requirements in venc_queue_setup() and include
+   ALIGN(bufreq.size, SZ_4K) in the capture buffer size so high-resolution
+   HEVC captures are never undersized.
+---
+ drivers/media/platform/qcom/venus/venc.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/drivers/media/platform/qcom/venus/venc.c b/drivers/media/platform/qcom/venus/venc.c
+index 9ff1f50..cc92e68 100644
+--- a/drivers/media/platform/qcom/venus/venc.c
++++ b/drivers/media/platform/qcom/venus/venc.c
+@@ -321,6 +321,7 @@ static int venc_g_fmt(struct file *file, void *fh, struct v4l2_format *f)
+ 		pixmp->colorspace = inst->colorspace;
+ 		pixmp->ycbcr_enc = inst->ycbcr_enc;
+ 		pixmp->quantization = inst->quantization;
++		pixmp->plane_fmt[0].sizeimage = inst->output_buf_size;
+ 		pixmp->xfer_func = inst->xfer_func;
+ 	} else if (f->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
+ 		pixmp->width = inst->out_width;
+@@ -1089,6 +1090,7 @@ static int venc_queue_setup(struct vb2_queue *q,
+ {
+ 	struct venus_inst *inst = vb2_get_drv_priv(q);
+ 	struct venus_core *core = inst->core;
++	struct hfi_buffer_requirements bufreq;
+ 	unsigned int num, min = 4;
+ 	int ret;
+ 
+@@ -1158,9 +1160,14 @@ static int venc_queue_setup(struct vb2_queue *q,
+ 		*num_planes = inst->fmt_cap->num_planes;
+ 		*num_buffers = max(*num_buffers, min);
+ 		inst->num_output_bufs = *num_buffers;
++		ret = venus_helper_get_bufreq(inst, HFI_BUFFER_OUTPUT, &bufreq);
++		if (ret)
++			break;
++
+ 		sizes[0] = venus_helper_get_framesz(inst->fmt_cap->pixfmt,
+ 						    inst->width,
+ 						    inst->height);
++		sizes[0] = max(sizes[0], ALIGN(bufreq.size, SZ_4K));
+ 		sizes[0] = max(sizes[0], inst->output_buf_size);
+ 		inst->output_buf_size = sizes[0];
+ 		break;

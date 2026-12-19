@@ -21,7 +21,7 @@ export DEB_HOST_MULTIARCH="$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
 export PLATFORM_TOOLS_VERSION=34.0.5 DEB_VERSION=34.0.5-12
 export CXX=clang++
 export CXXFLAGS='-Os -std=gnu++20 -fPIC -ffunction-sections -fdata-sections'
-export CPPFLAGS='-DNDEBUG -UDEBUG -fno-exceptions -fno-strict-aliasing'
+export CPPFLAGS='-DNDEBUG -UDEBUG -fno-exceptions -fno-strict-aliasing -Wno-c99-designator -Wno-gnu-designator -Wno-gnu-folding-constant'
 export LDFLAGS='-Wl,--gc-sections -Wl,-z,relro,-z,now'
 make -j"$(nproc)" -f debian/system/libadb.mk
 make -j"$(nproc)" -f debian/system/libcrypto_utils.mk

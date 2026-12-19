@@ -1,7 +1,8 @@
 [Unit]
 Description=ultimate provisioning setup
-# only on a UP: its TCAN4551s are in the devicetree
-ConditionPathExists=/sys/firmware/devicetree/base/soc/spi@880000/can@1
+# only on a UP: its TCAN4551s are in the devicetree (downstream soc or mainline soc@0/geniqup@8c0000)
+ConditionPathExists=|/sys/firmware/devicetree/base/soc/spi@880000/can@1
+ConditionPathExists=|/sys/firmware/devicetree/base/soc@0/geniqup@8c0000/spi@880000/can@1
 After=comma.service boot.service
 
 [Service]

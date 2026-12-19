@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: comma <comma@comma.ai>
+Date: Thu, 17 Dec 2026 08:53:15 +0000
+Subject: [PATCH] media: venus: venc: configure VUI timing for HEVC encoding
+
+The firmware timing-info property is shared by H.264 and HEVC. Enable
+HFI_PROPERTY_PARAM_VENC_H264_VUI_TIMING_INFO for HEVC as well so encoded
+streams describe the configured frame rate while keeping H.264-specific
+entropy, deblock, and 8x8 transform controls codec-specific.
+---
+ drivers/media/platform/qcom/venus/venc.c | 13 +++++++++----
+ 1 file changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/venus/venc.c b/drivers/media/platform/qcom/venus/venc.c
+index 79acf7c..9ff1f50 100644
+--- a/drivers/media/platform/qcom/venus/venc.c
++++ b/drivers/media/platform/qcom/venus/venc.c
+@@ -687,11 +687,9 @@ static int venc_set_properties(struct venus_inst *inst)
+ 	if (ret)
+ 		return ret;
+ 
+-	if (inst->fmt_cap->pixfmt == V4L2_PIX_FMT_H264) {
++	if (inst->fmt_cap->pixfmt == V4L2_PIX_FMT_H264 ||
++	    inst->fmt_cap->pixfmt == V4L2_PIX_FMT_HEVC) {
+ 		struct hfi_h264_vui_timing_info info;
+-		struct hfi_h264_entropy_control entropy;
+-		struct hfi_h264_db_control deblock;
+-		struct hfi_h264_8x8_transform h264_transform;
+ 
+ 		ptype = HFI_PROPERTY_PARAM_VENC_H264_VUI_TIMING_INFO;
+ 		info.enable = 1;
+@@ -702,6 +700,13 @@ static int venc_set_properties(struct venus_inst *inst)
+ 		if (ret)
+ 			return ret;
+ 
++	}
++
++	if (inst->fmt_cap->pixfmt == V4L2_PIX_FMT_H264) {
++		struct hfi_h264_entropy_control entropy;
++		struct hfi_h264_db_control deblock;
++		struct hfi_h264_8x8_transform h264_transform;
++
+ 		ptype = HFI_PROPERTY_PARAM_VENC_H264_ENTROPY_CONTROL;
+ 		entropy.entropy_mode = venc_v4l2_to_hfi(
+ 					  V4L2_CID_MPEG_VIDEO_H264_ENTROPY_MODE,

@@ -1,16 +1,11 @@
 #!/bin/bash
 
 # ******************************************************************************************
-# boot.sh: a single script to boot comma devices. the boot.sh philosophy:
-# > booting is effectively kernel -> boot.sh -> app (e.g. openpilot). boot.sh should be able
-#   to function as an init directly without a traditional init system like systemd.
-# > for speed, each init function starts immediately and runs in the background
-# > for locality, each init function manages its own dependencies
-# > no late handling. the state once boot.sh is done is the state the system will remain in,
-#   with specific exceptions, such as USB devices the user may hotplug.
-# > fail loudly. nothing is optional and any failure results in a failed exit code
-# > failures should be contained and have defined error states. a single failed mount or 
-#   subsystem boot does not hang the whole process or impact the rest of the system
+# boot.sh: a single script to boot comma devices on mainline Linux v7.0 + Ubuntu 26.04.
+# > each init function starts immediately and runs in the background
+# > each init function manages its own dependencies
+# > critical mounts fail loudly; mainline subsystem/driver bring-up is fail-safe and
+#   non-blocking so a missing firmware or optional subsystem never hangs boot
 # ******************************************************************************************
 
 # boot.service's systemd timeout has to stay above this
@@ -18,8 +13,7 @@ INIT_TIMEOUT=120
 PARTITION_TIMEOUT=5
 # above PARTITION_TIMEOUT, a mount still has to find its partition and maybe format it
 MOUNT_TIMEOUT=10
-SOUND_TIMEOUT=20
-# a DSP comes up in ~0.2s
+SOUND_TIMEOUT=5
 SUBSYS_TIMEOUT=10
 
 PIDS=()
@@ -59,8 +53,7 @@ function part_dev {
 }
 
 # mount_part <partition> <mount point> [mount options]
-# partitions are mounted here, not in fstab: a mount from fstab waits for its device unit,
-# and systemd only gets those from udev
+# partitions are mounted here, not in fstab: a mount from fstab waits for its device unit
 function mount_part {
   local dev
   dev=$(part_dev "$1")
@@ -76,6 +69,24 @@ function wait_mount {
   done
 }
 
+# tlmm_gpio_base
+# Linux 6.x/7.0 uses dynamic GPIO bases (often 512+). Resolve the SDM845 TLMM chip
+# (3400000.pinctrl) base dynamically so pin offsets never hit the wrong GPIO controller.
+function tlmm_gpio_base {
+  local chip label
+  for chip in /sys/class/gpio/gpiochip*; do
+    [ -r "$chip/label" ] || continue
+    label=$(< "$chip/label")
+    case "$label" in
+      *3400000.pinctrl*|*tlmm*)
+        cat "$chip/base"
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
 # OTAs don't write these, so both slots use slot a's copy
 function mount_dsp {
   mount_part dsp_a /dsp -o ro
@@ -86,12 +97,12 @@ function mount_firmware {
 }
 
 function mount_persist {
-  mount_part persist /persist -o ro,discard,nosuid,nodev,noexec
+  mount_part persist /persist -o ro,nosuid,nodev,noexec
 }
 
 function mount_data {
   mount_part userdata /data -o discard,noatime,nodiratime,nosuid,nodev
-  # first, so comma.sh can still clean up /data if something below fails
+  # first, so recovery/tools have ownership of /data; NEVER overwrite /data/openpilot or /data/params
   chown comma: /data
   rm -rf /data/tmp
   # the rootfs symlinks /etc paths to these, and /data/persist is served to the modem and DSPs
@@ -133,108 +144,150 @@ function mount_home {
   mount -t overlay overlay -o lowerdir=/usr/default/home,upperdir=/rwtmp/home_upper,workdir=/rwtmp/home_work /home
 }
 
-# wait_restart_levels
-# a subsystem booted before these are set would take the whole SoC down if it crashes
-function wait_restart_levels {
-  local start=$SECONDS
-  while true; do
-    if grep -qvx RELATED /sys/bus/msm_subsys/devices/subsys*/restart_level; then
-      : # at least one subsystem is not ready
-    elif [ "$?" = 1 ]; then
-      return 0
+# start_subsystems
+# Mainline Linux remoteproc & Qualcomm driver bring-up (replaces downstream msm_subsys).
+# Loads modular drivers after /firmware is mounted, enables remoteproc crash recovery,
+# and starts ADSP if offline (CDSP is disabled in DTS on mici). The modem remoteproc
+# (4080000.remoteproc / mss) is intentionally left for wifi.sh + rmtfs -P -r -s after
+# EFS/TFTP/PD-mapper are ready.
+function start_subsystems {
+  set +e
+  wait_mount /firmware || return 0
+
+  # Load mainline Qualcomm drivers cleanly (tolerate built-in or absent modules).
+  # qcom_q6v5_mss and ath10k_snoc are loaded in wifi.sh after tqftpserv/pd-mapper/rmtfs are up.
+  local mod
+  for mod in qrtr qrtr_smd qrtr_tun qcom_rmtfs_mem \
+             qcom_q6v5_pas \
+             venus_core venus_dec venus_enc; do
+    modprobe -q "$mod" 2>/dev/null || true
+  done
+
+  # Enable crash recovery on all registered remoteprocs so a DSP crash does not reboot the SoC.
+  local rp name state
+  shopt -s nullglob
+  for rp in /sys/class/remoteproc/remoteproc*; do
+    if [ -w "$rp/recovery" ]; then
+      echo enabled > "$rp/recovery" 2>/dev/null || true
     fi
-    # Read errors can be transient too; retry until the same deadline.
-    (( SECONDS - start < PARTITION_TIMEOUT )) || { echo "restart levels not set"; return 1; }
-    sleep 0.01
   done
-}
 
-# wait_subsys <name>
-# a subsystem is up once the kernel marks it ONLINE, after its firmware is running and has
-# reported in. subsystem_get() finishes in a kernel worker, so the boot_*dsp writes return before that
-function wait_subsys {
-  local d state start=$SECONDS
-  for d in /sys/bus/msm_subsys/devices/subsys*; do
-    [ "$(< "$d/name")" = "$1" ] && break
+  # Boot ADSP if it was not auto-booted by qcom_q6v5_pas (CDSP is disabled on mici).
+  local started=()
+  for rp in /sys/class/remoteproc/remoteproc*; do
+    name=$(cat "$rp/name" 2>/dev/null || true)
+    state=$(cat "$rp/state" 2>/dev/null || true)
+    case "$name" in
+      *mss*|*mpss*|*modem*|*4080000*)
+        # Owned by wifi.sh + rmtfs -s after EFS partitions and QRTR daemons are up.
+        continue
+        ;;
+      *adsp*)
+        if [ "$state" = "offline" ] && [ -w "$rp/state" ]; then
+          echo "remoteproc: starting $name ($rp)"
+          if echo start > "$rp/state" 2>/dev/null; then
+            started+=("$rp")
+          else
+            echo "warn: failed to start remoteproc $name ($rp)"
+          fi
+        fi
+        ;;
+    esac
   done
-  [ "$(< "$d/name")" = "$1" ] || { echo "no subsystem $1"; return 1; }
-  until state=$(< "$d/state"); [ "$state" = ONLINE ]; do
-    (( SECONDS - start < SUBSYS_TIMEOUT )) || { echo "$1 is $state"; return 1; }
-    sleep 0.01
+
+  # Brief non-blocking wait for started DSPs to report running (never fail boot).
+  local start=$SECONDS
+  for rp in "${started[@]}"; do
+    name=$(cat "$rp/name" 2>/dev/null || echo "$rp")
+    until state=$(cat "$rp/state" 2>/dev/null); [ "$state" = "running" ]; do
+      if (( SECONDS - start >= SUBSYS_TIMEOUT )); then
+        echo "warn: remoteproc $name state is '${state:-unknown}' after ${SUBSYS_TIMEOUT}s"
+        break
+      fi
+      sleep 0.05
+    done
   done
-}
 
-function set_restart_levels {
-  # don't restart whole SoC on subsystem crash
-  echo related | tee /sys/bus/msm_subsys/devices/subsys*/restart_level > /dev/null
-}
-
-function start_venus {
-  wait_mount /firmware
-  until [ -e /dev/video33 ]; do
-    sleep 0.01
-  done
-  # opening the node boots the venus encoder
-  : < /dev/video33
-}
-
-function start_cdsp {
-  wait_mount /firmware
-  wait_restart_levels
-  echo 1 > /sys/kernel/boot_cdsp/boot
-  wait_subsys cdsp
+  return 0
 }
 
 function start_sound {
-  wait_mount /firmware
-  wait_restart_levels
+  set +e
+  wait_mount /firmware || return 0
 
-  # TODO: is this debug flag needed?
-  echo 1 > /sys/module/subsystem_restart/parameters/enable_debug
-  echo 1 > /sys/kernel/boot_adsp/boot
+  modprobe -q snd_soc_spdif 2>/dev/null || true
+  modprobe -q snd_soc_sdm845 2>/dev/null || true
 
-  # the card registers long before the ADSP is up. it says ONLINE from then on, so only the ADSP's own state says it's up
-  local start=$SECONDS
-  until amixer -D hw:0 controls 2>/dev/null | grep -q "SEC_MI2S_RX Audio Mixer MultiMedia1"; do
-    (( SECONDS - start < SOUND_TIMEOUT )) || { echo "sound card not ready"; return 1; }
-    sleep 0.01
-  done
-
-  amixer -D hw:0 -q cset "name='SEC_MI2S_RX Audio Mixer MultiMedia1'" 1
-  if grep -q mici /sys/firmware/devicetree/base/model; then
-    amixer -D hw:0 -q cset "name='MultiMedia1 Mixer SEC_MI2S_TX'" 1
-  else
-    amixer -D hw:0 -q cset "name='MultiMedia1 Mixer TERT_MI2S_TX'" 1
-    amixer -D hw:0 -q cset "name='TERT_MI2S_TX Channels'" Two
+  if [ -d /dev/snd ]; then
+    find /dev/snd -maxdepth 1 -type c -exec chgrp -f audio {} + -exec chmod -f 660 {} + 2>/dev/null || true
   fi
 
-  # mici has no amp config, and starting Python to find that out is most of this job
-  grep -q mici /sys/firmware/devicetree/base/model || /usr/local/venv/bin/python /usr/comma/sound/amplifier.py
+  # Best-effort ALSA mixer setup; tolerate unavailable ADSP sound cleanly.
+  local start=$SECONDS
+  local mixer_ready=0
+  while (( SECONDS - start < SOUND_TIMEOUT )); do
+    if amixer -D hw:0 controls 2>/dev/null | grep -q "SEC_MI2S_RX Audio Mixer MultiMedia1"; then
+      mixer_ready=1
+      break
+    fi
+    sleep 0.1
+  done
 
-  # sound is ready, let clients in. opening a PCM before the ADSP is up floods the console with errors
-  wait_subsys adsp
-  find /dev/snd -maxdepth 1 -type c -exec chgrp audio {} + -exec chmod 660 {} +
+  if (( mixer_ready )); then
+    amixer -D hw:0 -q cset "name='SEC_MI2S_RX Audio Mixer MultiMedia1'" 1 2>/dev/null || true
+    if grep -qa mici /sys/firmware/devicetree/base/model 2>/dev/null; then
+      amixer -D hw:0 -q cset "name='MultiMedia2 Mixer SEC_MI2S_TX'" 1 2>/dev/null || true
+    else
+      amixer -D hw:0 -q cset "name='MultiMedia1 Mixer TERT_MI2S_TX'" 1 2>/dev/null || true
+      amixer -D hw:0 -q cset "name='TERT_MI2S_TX Channels'" Two 2>/dev/null || true
+    fi
+    if ! grep -qa mici /sys/firmware/devicetree/base/model 2>/dev/null && [ -x /usr/local/venv/bin/python ]; then
+      /usr/local/venv/bin/python /usr/comma/sound/amplifier.py 2>/dev/null || true
+    fi
+  else
+    echo "warn: ALSA SEC_MI2S mixer controls not present within ${SOUND_TIMEOUT}s (continuing)"
+  fi
+
+  if [ -d /dev/snd ]; then
+    find /dev/snd -maxdepth 1 -type c -exec chgrp -f audio {} + -exec chmod -f 660 {} + 2>/dev/null || true
+  fi
+
+  return 0
 }
 
 function set_firmware_timeout {
-  # nothing in userspace provides firmware, a request for a missing one would wait 60s
-  echo 1 > /sys/class/firmware/timeout
+  # /sys/class/firmware/timeout only exists when CONFIG_FW_LOADER_USER_HELPER is enabled
+  if [ -w /sys/class/firmware/timeout ]; then
+    echo 1 > /sys/class/firmware/timeout 2>/dev/null || true
+  fi
 }
 
 function set_hostname {
   local serial
-  serial=$(sed -e 's/^.*androidboot.serialno=//' -e 's/ .*$//' /proc/cmdline)
-  echo "comma-$serial" > /proc/sys/kernel/hostname
+  serial=$(sed -n 's/^.*androidboot\.serialno=\([^ ]*\).*$/\1/p' /proc/cmdline)
+  echo "comma-${serial:-unknown}" > /proc/sys/kernel/hostname
 }
 
 function setup_devices {
-  # all of these should be there, so a missing one fails boot and the command that hit it says which.
-  # keep going so it doesn't take the rest with it, and fail at the end
   set +e
+  shopt -s nullglob
   local ret=0
-  trap 'ret=1' ERR
 
-  # rmt_storage reads the EFS partitions by name. the others are for the updater, reset and hardware.h
+  apply_perms() {
+    local grp=$1 mode=$2
+    shift 2
+    local existing=() p
+    for p in "$@"; do
+      [ -e "$p" ] && existing+=("$p")
+    done
+    if (( ${#existing[@]} > 0 )); then
+      [ "$grp" != "-" ] && chgrp -f "$grp" "${existing[@]}"
+      chmod -f "$mode" "${existing[@]}"
+    fi
+  }
+
+  # EFS partitions (used by rmtfs -P in /dev/disk/by-partlabel and legacy /dev/block/bootdevice/by-name)
+  # plus updater, abctl, and userdata partitions.
   local efs=(modemst1 modemst2 fsc fsg)
   local parts=("${efs[@]}" persist ssd userdata {abl,aop,boot,devcfg,system,xbl,xbl_config}_{a,b})
   local pattern
@@ -242,78 +295,96 @@ function setup_devices {
 
   # the UFS LUNs might still be probing
   local found start=$SECONDS
-  while mapfile -t found < <(grep -HE "$pattern" /sys/class/block/sd*/uevent); do
+  while mapfile -t found < <(grep -HE "$pattern" /sys/class/block/sd*/uevent 2>/dev/null); do
     (( ${#found[@]} < ${#parts[@]} && SECONDS - start < PARTITION_TIMEOUT )) || break
     sleep 0.01
   done
   if (( ${#found[@]} < ${#parts[@]} )); then
-    echo "only found ${#found[@]} of ${#parts[@]} partitions"
-    ret=1
+    echo "warn: only found ${#found[@]} of ${#parts[@]} partitions"
   fi
 
-  chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0 /dev/dri/{card,controlD,renderD}*
-  # the 3X has no high speed UART
-  local uart=()
-  [ -e /dev/ttyHS0 ] && uart=(/dev/ttyHS*)
-  # /sys/class/gpio is for provisioning, it exports its pins as comma
-  chgrp gpio /dev/gpiochip0 /dev/i2c-* "${uart[@]}" /sys/class/gpio/{export,unexport}
-  chgrp input /dev/input/{event,mouse}* /dev/input/mice
-  chgrp video /dev/media* /dev/v4l-subdev* /dev/video*
-  chgrp disk /dev/sd* /dev/sg*
-  chgrp dialout /dev/ttyMSM*
-  chmod 660 /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0 /dev/dri/{card,controlD,renderD}* \
-    /dev/gpiochip0 /dev/i2c-* "${uart[@]}" /sys/class/gpio/{export,unexport} \
-    /dev/media* /dev/v4l-subdev* /dev/video* \
-    /dev/sd* /dev/sg* \
-    /dev/ttyMSM*
-  chmod 666 /dev/input/{event,mouse}* /dev/input/mice /dev/fuse /dev/net/tun /dev/spidev*
-  chmod 664 /dev/rfkill
+  # Apply permissions ONLY to device nodes that exist on this kernel (mainline Linux 7.0 + legacy fallback).
+  apply_perms gpu 660 /dev/dri/card* /dev/dri/renderD* /dev/dri/controlD* /dev/dma_heap/* \
+    /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
+  apply_perms gpio 660 /dev/gpiochip* /dev/i2c-* /dev/ttyHS* /sys/class/gpio/export /sys/class/gpio/unexport
+  if [ -e /dev/ttyHS1 ] && [ ! -e /dev/ttyHS0 ]; then
+    ln -sf ttyHS1 /dev/ttyHS0
+  fi
+  apply_perms input 666 /dev/input/event* /dev/input/mouse* /dev/input/mice
+  apply_perms video 660 /dev/media* /dev/v4l-subdev* /dev/video*
+  apply_perms disk 660 /dev/sd* /dev/sg*
+  apply_perms dialout 660 /dev/ttyMSM* /dev/ttyUSB*
+  apply_perms - 666 /dev/fuse /dev/net/tun /dev/spidev*
+  apply_perms - 664 /dev/rfkill
 
-  # not every display and LED is on every device
-  local attr video_attrs=()
-  for attr in /sys/class/backlight/panel0-backlight/{brightness,bl_power} \
-      /sys/class/leds/led:{torch,switch}_2/brightness \
-      /sys/devices/platform/soc/soc:qcom,dsi-display@0/max_brightness_percent; do
-    [ -e "$attr" ] && video_attrs+=("$attr")
-  done
-  chgrp video "${video_attrs[@]}"
-  chmod 664 "${video_attrs[@]}"
+  # Backlight and LEDs (panel0-backlight, mainline LPG/flash LEDs, legacy display attr if present)
+  apply_perms video 664 \
+    /sys/class/backlight/panel0-backlight/brightness \
+    /sys/class/backlight/panel0-backlight/bl_power \
+    /sys/class/leds/*/brightness \
+    /sys/devices/platform/soc/soc:qcom,dsi-display@0/max_brightness_percent
 
   mkdir -p /dev/disk/by-partlabel /dev/block/bootdevice/by-name /dev/input/by-path /dev/v4l/by-path
 
+  # Populate BOTH /dev/disk/by-partlabel/* (required by upstream linux-msm/rmtfs -P for EFS and abctl/updater)
+  # AND /dev/block/bootdevice/by-name/* immediately (even before systemd-udevd coldplug finishes).
   local line path dev name
   for line in "${found[@]}"; do
     IFS== read -r path name <<< "$line"
     dev=${path%/uevent:PARTNAME}
     dev=${dev##*/}
-    case " ${efs[*]} " in
-      *" $name "*) ln -sf "../../../$dev" "/dev/block/bootdevice/by-name/$name" ;;
-      *) ln -sf "../../$dev" "/dev/disk/by-partlabel/$name" ;;
-    esac
+    ln -sf "../../$dev" "/dev/disk/by-partlabel/$name"
+    ln -sf "../../../$dev" "/dev/block/bootdevice/by-name/$name"
   done
 
-  # the touchscreen and cameras can enumerate in any order
-  path=$(ls -d /sys/devices/platform/soc/894000.i2c/i2c-*/*/input/input*/event*)
-  ln -sf "../${path##*/}" /dev/input/by-path/platform-894000.i2c-event
-  path=$(ls -d /sys/devices/platform/soc/soc:qcom,cam-req-mgr/video4linux/video*)
-  ln -sf "../../${path##*/}" /dev/v4l/by-path/platform-soc:qcom_cam-req-mgr-video-index0
-  path=$(ls -d /sys/devices/platform/cam_sync/video4linux/video*)
-  ln -sf "../../${path##*/}" /dev/v4l/by-path/platform-cam_sync-video-index0
-  ln -sf ../../video33 /dev/v4l/by-path/platform-aa00000.qcom_vidc-video-index1
+  # Touchscreen event symlink: upstream sdm845.dtsi nests 894000.i2c under soc@0/8c0000.geniqup/,
+  # while /sys/bus/platform/devices/894000.i2c works regardless of DT nesting depth.
+  local ts_candidates=(
+    /sys/bus/platform/devices/894000.i2c/i2c-*/*/input/input*/event*
+    /sys/devices/platform/soc@0/8c0000.geniqup/894000.i2c/i2c-*/*/input/input*/event*
+    /sys/devices/platform/soc@0/894000.i2c/i2c-*/*/input/input*/event*
+    /sys/devices/platform/soc/894000.i2c/i2c-*/*/input/input*/event*
+  )
+  if (( ${#ts_candidates[@]} > 0 )); then
+    ln -sf "../${ts_candidates[0]##*/}" /dev/input/by-path/platform-894000.i2c-event
+  else
+    echo "warn: touchscreen event device under 894000.i2c not yet present"
+  fi
+
+  # Optional downstream camera/vidc V4L symlinks (only created if downstream nodes exist)
+  local cam_nodes=(/sys/devices/platform/soc/soc:qcom,cam-req-mgr/video4linux/video*)
+  if (( ${#cam_nodes[@]} > 0 )); then
+    ln -sf "../../${cam_nodes[0]##*/}" /dev/v4l/by-path/platform-soc:qcom_cam-req-mgr-video-index0
+  fi
+  local sync_nodes=(/sys/devices/platform/cam_sync/video4linux/video*)
+  if (( ${#sync_nodes[@]} > 0 )); then
+    ln -sf "../../${sync_nodes[0]##*/}" /dev/v4l/by-path/platform-cam_sync-video-index0
+  fi
+  if [ -e /dev/video33 ]; then
+    ln -sf ../../video33 /dev/v4l/by-path/platform-aa00000.qcom_vidc-video-index1
+  fi
 
   return $ret
 }
 
 function setup_gpios {
   # a UP's TCAN driver owns some of these and nothing there uses them, it exports its own
-  grep -q "ultimate provisioning" /sys/firmware/devicetree/base/model && return 0
+  grep -qa "ultimate provisioning" /sys/firmware/devicetree/base/model 2>/dev/null && return 0
 
-  # keep going so one bad pin doesn't take the rest with it, and fail at the end
   set +e
-  local ret=0
-  trap 'ret=1' ERR
 
-  local pins=(
+  if [ ! -w /sys/class/gpio/export ]; then
+    echo "info: /sys/class/gpio/export unavailable (using /dev/gpiochip* cdev)"
+    return 0
+  fi
+
+  local base
+  if ! base=$(tlmm_gpio_base); then
+    echo "warn: could not locate TLMM (3400000.pinctrl) gpiochip base; skipping sysfs GPIO export"
+    return 0
+  fi
+
+  local tlmm_pins=(
     49   # SOM_ST_IO
     134  # ST_BOOT0
     50   # LTE_RST_N
@@ -322,25 +393,55 @@ function setup_gpios {
     34   # GPS_PWR_EN, not connected on mici but pigeond still drives it
     52   # LTE_BOOT
   )
-  if grep -q mici /sys/firmware/devicetree/base/model; then
-    pins+=(
+  if grep -qa mici /sys/firmware/devicetree/base/model 2>/dev/null; then
+    tlmm_pins+=(
       33   # GPS_SAFEBOOT_N
       32   # GPS_RST_N
     )
-  elif grep -q tizi /sys/firmware/devicetree/base/model; then
-    pins+=(1264) # POWER ALERT
   fi
 
-  local p d nodes=()
-  for p in "${pins[@]}"; do
-    echo "$p" > /sys/class/gpio/export
-    d=/sys/class/gpio/gpio$p
-    nodes+=("$d" "$d"/{active_low,direction,edge,value})
+  local p sysfs_num d nodes=()
+  for p in "${tlmm_pins[@]}"; do
+    sysfs_num=$((base + p))
+    d="/sys/class/gpio/gpio${sysfs_num}"
+    if [ ! -d "$d" ]; then
+      echo "$sysfs_num" > /sys/class/gpio/export 2>/dev/null || echo "warn: failed to export TLMM GPIO $p (sysfs $sysfs_num)"
+    fi
+    if [ -d "$d" ]; then
+      nodes+=("$d" "$d"/{active_low,direction,edge,value})
+    fi
   done
-  chgrp -f gpio "${nodes[@]}"
-  chmod -f 770 "${nodes[@]}"
 
-  return $ret
+  # Legacy tizi PMIC power-alert GPIO (only valid when downstream static base == 0)
+  if [ "$base" = "0" ] && grep -qa tizi /sys/firmware/devicetree/base/model 2>/dev/null; then
+    d="/sys/class/gpio/gpio1264"
+    [ -d "$d" ] || echo 1264 > /sys/class/gpio/export 2>/dev/null || true
+    [ -d "$d" ] && nodes+=("$d" "$d"/{active_low,direction,edge,value})
+  fi
+
+  # Assert SOM_ST_IO (TLMM 49) high cleanly so Panda/fan knows the SOM is awake
+  local som_st_dir="/sys/class/gpio/gpio$((base + 49))/direction"
+  if [ -w "$som_st_dir" ]; then
+    echo high > "$som_st_dir" 2>/dev/null || true
+  fi
+
+  if (( ${#nodes[@]} > 0 )); then
+    chgrp -f gpio "${nodes[@]}"
+    chmod -f 770 "${nodes[@]}"
+  fi
+
+  return 0
+}
+
+function wake_display {
+  # On mainline DRM/MSM (panel-dwo-240x536), fb0 may start blanked (4) until an
+  # explicit blank->unblank cycle triggers panel_prepare() once DSI is ready.
+  if [ -w /sys/class/graphics/fb0/blank ] && [ "$(cat /sys/class/graphics/fb0/blank 2>/dev/null)" != "0" ]; then
+    echo 4 > /sys/class/graphics/fb0/blank 2>/dev/null || true
+    sleep 0.1
+    echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null || true
+  fi
+  return 0
 }
 
 run_init mount_dsp
@@ -351,14 +452,13 @@ run_init mount_cache
 run_init mount_tmp
 run_init mount_var
 run_init mount_home
-run_init set_restart_levels
-run_init start_venus
-run_init start_cdsp
+run_init start_subsystems
 run_init start_sound
 run_init set_firmware_timeout
 run_init set_hostname
 run_init setup_devices
 run_init setup_gpios
+run_init wake_display
 
 RET=0
 for pid in "${PIDS[@]}"; do

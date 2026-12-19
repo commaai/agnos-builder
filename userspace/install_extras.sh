@@ -2,6 +2,8 @@
 
 # for all the non-essential nice to haves
 
+export DEBIAN_FRONTEND=noninteractive
+
 apt-get update && apt-get install -y --no-install-recommends \
   bash-completion \
   btop \

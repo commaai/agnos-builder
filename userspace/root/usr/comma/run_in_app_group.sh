@@ -1,7 +1,7 @@
 #!/bin/bash
-# Moves out of the background (see /usr/comma/init) into the app's group, which has every core.
-# The app's units start through this: systemd forks them in the background, and an ExecStartPre is
-# a different process, so the unit's own process has to move before it starts anything.
+# Promotes app units and SSH sessions out of idle I/O priority (see /usr/comma/init).
+# On Linux 7.0 + Ubuntu 26.04 (unified cgroup v2), systemd Slice=app.slice owns
+# cgroup placement; legacy cgroup v1 /dev/cpusets is skipped cleanly when absent.
 case "$PAM_TYPE" in
   "") pid=$$ ;;
   # pam_exec in sshd: the daemon stays in the background, the session it forks is the app
@@ -9,8 +9,10 @@ case "$PAM_TYPE" in
   *) exit 0 ;;
 esac
 
-echo $pid > /dev/cpusets/cgroup.procs
-ionice -c best-effort -n 4 -p $pid
+if [ -w /dev/cpusets/cgroup.procs ]; then
+  echo "$pid" > /dev/cpusets/cgroup.procs 2>/dev/null || true
+fi
+ionice -c best-effort -n 4 -p "$pid" 2>/dev/null || true
 
-# the command runs even if that failed
+# the command runs even if any isolation tweak failed
 [ -n "$PAM_TYPE" ] || exec "$@"
