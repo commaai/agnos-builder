@@ -9,7 +9,6 @@ apt-get install --no-install-recommends -yq \
     curl \
     libdbus-1-dev \
     libdrm-dev \
-    libgbm-dev \
     libglib2.0-0t64 \
     libportaudio2 \
     make \
