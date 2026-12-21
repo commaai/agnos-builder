@@ -28,6 +28,9 @@ from ipaddress import IPv4Address, AddressValueError
 from enum import Enum
 
 WEBBING_ICCID_PREFIX = "8985235"
+# mobile-broadband-provider-info@873ae11b "Verizon": its network-provided APN has no internet routing
+VERIZON_MCC_MNC = {"310010", "310011", "310012", "311480", "311481", "311482", "311483", "311484",
+                   "311485", "311486", "311487", "311488", "311489"}
 
 logging.basicConfig(
   level=logging.INFO,
@@ -409,8 +412,10 @@ class Modem:
     self._apn = self._read_param("GsmApn")
     self._roaming_allowed = self._is_roaming_allowed()
     # blank APN lets the carrier supply one via PCO
-    self._at(f'AT+CGDCONT={DIAL_CID},"IP","{self._apn}"')
-    logging.info(f"APN '{self._apn or '(network-provided)'}' written to CID {DIAL_CID}, roaming={'on' if self._roaming_allowed else 'off'}")
+    apn = self._apn or ("vzwinternet" if identity["mcc_mnc"] in VERIZON_MCC_MNC else "")
+    source = "GsmApn" if self._apn else "Verizon default" if apn else "network-provided"
+    self._at(f'AT+CGDCONT={DIAL_CID},"IP","{apn}"')
+    logging.info(f"APN '{apn}' ({source}) written to CID {DIAL_CID}, roaming={'on' if self._roaming_allowed else 'off'}")
 
     self._sim_change = False  # clear since we just re-read identity with the new SIM
     self._publish_state(**identity)
