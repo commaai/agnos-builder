@@ -7,7 +7,7 @@ function set_ssh {
   if [ "$1" = 1 ]; then
     sv up ssh
   else
-    stop ssh
+    sv force-stop ssh
   fi
 }
 
@@ -18,15 +18,9 @@ function set_adb {
     sv restart adbd
   else
     # adbd binds the gadget as long as it runs
-    stop adbd || return
+    sv force-stop adbd || return
     [ -z "$(cat $GADGET/UDC 2> /dev/null)" ] || echo "" > $GADGET/UDC
   fi
-}
-
-# stop <service>
-function stop {
-  # sv doesn't know about one whose runsv died, but it's still in the cgroup. ssh sessions aren't
-  sv force-stop "$1" && /usr/comma/services.sh finish "$1"
 }
 
 function setup_gadget {

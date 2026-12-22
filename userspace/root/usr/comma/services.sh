@@ -8,7 +8,7 @@
 # > try sudo sv status comma, or sudo sv restart comma
 # ******************************************************************************************
 
-# services.sh run|log <name>, services.sh finish <name> [<exit code> <signal>]
+# services.sh run|log <name>, services.sh finish <name> <exit code> <signal>
 # is what runsvdir runs for a service, see the end
 ACTION=$1 NAME=$2 CODE=$3 SIGNAL=$4
 NAMES=()
@@ -30,8 +30,7 @@ function run {
   exec 2>&1
   # first, the app needs the cores while everything starts
   [ "$tier" = app ] || enter_background
-  # if it's there, the last run may have left something in it: finish doesn't run when its runsv is killed
-  mkdir "$cgroup" 2> /dev/null || kill_all "$cgroup"
+  mkdir -p "$cgroup"
   # Files a service leaves in /dev/shm or /run stay charged to it after it dies, and without this
   # they pinned the whole background at its limit. Real services use ~20-30 MB
   [ "$tier" = app ] || echo 128M > "$cgroup/memory.max"
@@ -46,7 +45,7 @@ function run {
 }
 
 function finish {
-  [ -z "$CODE" ] || echo "exited: code $CODE, signal $SIGNAL"
+  echo "exited: code $CODE, signal $SIGNAL"
   kill_all "/sys/fs/cgroup/$1/$3"
   hook after
 }
