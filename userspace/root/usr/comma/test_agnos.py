@@ -138,8 +138,7 @@ class TestAgnos(unittest.TestCase):
     for path in ("/usr/lib/systemd/systemd", "/usr/bin/udevadm", "/usr/lib/polkit-1/polkitd"):
       self.assertFalse(os.path.exists(path), path)
 
-  def test_stage_1(self):
-    # nothing reports a line that fails in /etc/runit/1
+  def test_limits(self):
     self.assertEqual(int(read("/proc/irq/default_smp_affinity"), 16), 3)
     background = "/sys/fs/cgroup/background"
     self.assertEqual(read(f"{background}/memory.max"), str(512 * 1024**2))

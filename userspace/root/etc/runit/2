@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the services in /etc/service until shutdown. runit reboots if this dies. Try: sudo sv status /etc/service/*, sudo sv restart comma
-# normally from stage 1. without this no service can start, not even the console
+# boot.sh mounts /run. without this no service can start, not even the console
 mkdir -p /run/sv || { mount -n -t tmpfs tmpfs /run; mkdir /run/sv; }
 
 echo -1000 > /proc/self/oom_score_adj  # /usr/comma/service.sh puts it back for the services

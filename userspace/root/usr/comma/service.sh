@@ -1,7 +1,7 @@
 #!/bin/bash
 # service.sh app|background <user> <command>...
 # What every /etc/sv/*/run ends with. Runs the command in a cgroup of its own, so that sv_finish.sh finds everything it started.
-# background: cores 0-1, idle I/O and no realtime (see /etc/runit/1), and a memory limit.
+# background: cores 0-1, idle I/O and no realtime (see boot.sh), and a memory limit.
 # app: none of that.
 tier=$1 user=$2
 shift 2
