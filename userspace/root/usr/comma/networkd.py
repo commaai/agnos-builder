@@ -34,6 +34,7 @@ NETPLAN = Path("/data/etc/netplan")
 NETPLAN_KEYFILES = Path("/run/NetworkManager/system-connections")
 RUN = Path("/run/networkd")
 RESOLV_CONF = RUN / "resolv.conf"
+CELLULAR_DNS = Path("/dev/shm/modem.dns")  # from modem.py
 SOCKET = RUN / "socket"
 
 CONNECT_TIMEOUT = 30
@@ -354,14 +355,21 @@ def set_dns(iface: str, servers: list[str]):
     if i in _dns:
       # its routes have the same metric everywhere, so only the best one has IPv6. Turning it on also starts it over for a new network
       run("sysctl", f"net.ipv6.conf.{i}.accept_ra=1", f"net.ipv6.conf.{i}.disable_ipv6={int(i != best)}")
-  # without us it's systemd-resolved, which has cellular's servers from modem.py
-  RESOLV_CONF.write_text("".join(f"nameserver {s}\n" for s in _dns[best]) + "options timeout:2\n" if best else "nameserver 127.0.0.53\n")
+  write_resolv_conf()
+
+
+def write_resolv_conf():
+  """Ethernet's or Wi-Fi's servers, or without those cellular's"""
+  with contextlib.suppress(OSError):  # /run is full. Everything else has to go on, and the next step tries again
+    servers = next((_dns[i] for i in sorted(_dns) if _dns[i]), None) or (CELLULAR_DNS.read_text().split() if CELLULAR_DNS.exists() else [])
+    text = "".join(f"nameserver {s}\n" for s in servers) + "options timeout:2\n"
+    if not RESOLV_CONF.exists() or RESOLV_CONF.read_text() != text:
+      RESOLV_CONF.write_text(text)
 
 
 def flush(iface: str):
   run("ip", "-4", "addr", "flush", "dev", iface)
-  with contextlib.suppress(OSError):  # /run is full. Everything else has to go on
-    set_dns(iface, [])
+  set_dns(iface, [])
 
 
 def import_from_netplan():
@@ -717,6 +725,7 @@ class Networkd:
       except (OSError, ValueError) as e:
         log.warning("wpa_supplicant: %r", e)
         self.reset(IFACE)
+    write_resolv_conf()  # cellular's may have changed
     self.publish()
 
     socks = [self.server, *self.clients, *(d.sock for d in self.leases.values())]

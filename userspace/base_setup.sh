@@ -44,7 +44,6 @@ apt-get install --no-install-recommends -yq \
     rsyslog \
     strace \
     systemd \
-    systemd-resolved \
     systemd-sysv \
     tmux \
     usbutils \
