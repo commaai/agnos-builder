@@ -106,8 +106,8 @@ RUN touch -r /lib/systemd/systemd /etc/fstab
 
 COPY ./output/linux-headers/include/ /usr/include/
 
-COPY ./userspace/modemd.c /tmp/agnos/
-RUN clang -O2 -Wall -Wextra -Werror -o /usr/comma/modemd /tmp/agnos/modemd.c && rm /tmp/agnos/modemd.c
+COPY ./userspace/qcom_wifi.c /tmp/agnos/
+RUN clang -O2 -Wall -Wextra -Werror -o /usr/comma/qcom_wifi /tmp/agnos/qcom_wifi.c && rm /tmp/agnos/qcom_wifi.c
 COPY ./userspace/screen.c /tmp/agnos/
 RUN clang -O2 -Wall -Wextra -Werror -o /usr/comma/screen /tmp/agnos/screen.c && chmod u+s /usr/comma/screen && rm /tmp/agnos/screen.c
 

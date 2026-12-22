@@ -1,6 +1,6 @@
 #!/bin/bash
 # Bring up the Wi-Fi stack. The Wi-Fi firmware runs on the modem subsystem,
-# so this boots the modem and runs modemd, which gives it what it needs.
+# so this boots the modem and runs qcom_wifi, which gives it what it needs.
 #
 # Each step runs in its own background job, so a subsystem that hangs
 # while booting doesn't block the others.
@@ -19,13 +19,13 @@ boot wlan /sys/kernel/boot_wlan/boot_wlan
 
 # modem
 (
-  # modemd opens these for the modem
+  # qcom_wifi opens these for the modem
   echo "modem: waiting for EFS partitions"
   for p in modemst1 modemst2 fsc fsg; do
     until [ -e /dev/block/bootdevice/by-name/$p ]; do sleep 0.1; done
   done
   while true; do
-    systemd-cat -t modemd /usr/comma/modemd
+    systemd-cat -t qcom_wifi /usr/comma/qcom_wifi
     sleep 1
   done &
 

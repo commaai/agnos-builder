@@ -231,7 +231,7 @@ function setup_devices {
   local ret=0
   trap 'ret=1' ERR
 
-  # modemd reads the EFS partitions by name. the others are for the updater, reset and hardware.h
+  # qcom_wifi reads the EFS partitions by name. the others are for the updater, reset and hardware.h
   local efs=(modemst1 modemst2 fsc fsg)
   local parts=("${efs[@]}" persist ssd userdata {abl,aop,boot,devcfg,system,xbl,xbl_config}_{a,b})
   local pattern
