@@ -1,7 +1,8 @@
 #!/bin/bash
 # Shutdown. runit reboots or powers off when this is done
 PATH=/usr/sbin:/usr/bin
-sv -w 2 force-stop networkd  # before wifi, so access points still hear that we leave
+# networkd before wifi, so access points still hear that we leave. sv measures by the clock, so timesync can't set it anymore
+sv -w 2 force-stop timesync networkd
 sv -w 7 force-stop /etc/service/*
 # it doesn't wait for the ones it had to kill, or for their finish. lte's takes up to 8 s
 for _ in {1..90}; do
@@ -15,4 +16,8 @@ kill -KILL -1
 # makes every filesystem read-only, also with a file still open or something mounted in it
 sync
 echo u > /proc/sysrq-trigger
-sleep 0.5
+# the kernel does that in the background
+for _ in {1..50}; do
+  grep -q " ext4 rw" /proc/mounts || break
+  sleep 0.1
+done
