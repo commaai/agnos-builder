@@ -2,8 +2,8 @@
 # Shutdown. runit reboots or powers off when this is done
 PATH=/usr/sbin:/usr/bin
 sv -w 7 force-stop /etc/service/*
-# it doesn't wait for the ones it had to kill, or for their finish scripts. those take up to 3 s
-for _ in {1..40}; do
+# it doesn't wait for the ones it had to kill, or for their finish scripts. lte's takes up to 8 s
+for _ in {1..90}; do
   sv status /etc/service/* | grep -qE '^(run|finish):' || break
   sleep 0.1
 done
