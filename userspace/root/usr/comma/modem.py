@@ -439,6 +439,11 @@ class Modem:
 
     reg = self._parse_reg(v)
     greg = self._parse_reg(self._atv("AT+CGREG?", "+CGREG:") or "")
+    if reg not in ("home", "roaming"):
+      # LTE-only networks have no CS domain (+CREG: denied), so the packet domain decides
+      ps = greg if greg in ("home", "roaming") else self._parse_reg(self._atv("AT+CEREG?", "+CEREG:") or "")
+      if ps in ("home", "roaming"):
+        reg = greg = ps
     logging.debug(f"creg={reg} cgreg={greg} roaming_allowed={self._roaming_allowed}")
 
     if reg == "roaming" and not self._roaming_allowed:
