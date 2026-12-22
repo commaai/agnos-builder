@@ -1,0 +1,4 @@
+#!/bin/bash
+# the session is outside this service if tmux already had a server
+sudo -u comma tmux kill-session -t comma 2> /dev/null
+exec /usr/comma/sv_finish.sh "$@"

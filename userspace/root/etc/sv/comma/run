@@ -10,4 +10,4 @@ ulimit -e 30   # nice down to -10
 # below 0, so the kernel's lowmemorykiller never picks the app
 export OOM_SCORE_ADJ=-500
 # this stays up when the session ends, so whoever ends it can run their own
-exec /usr/comma/service.sh app comma bash -c "tmux new-session -s comma -d /usr/comma/comma.sh; exec sleep infinity"
+exec /usr/comma/service.sh app comma bash -c "tmux new-session -s comma -d /usr/comma/comma.sh && exec sleep infinity"

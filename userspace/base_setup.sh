@@ -21,13 +21,15 @@ cat > /tmp/no-systemd/DEBIAN/control <<EOF
 Package: agnos-no-systemd
 Version: 1
 Architecture: all
+Protected: yes
 Maintainer: comma
+Depends: runit, sysuser-helper
 Description: stands in for systemd, udev and polkit
 Provides: systemd (= 255.4), systemd-sysv, libpam-systemd, default-logind, logind, udev (= 255.4), polkitd
 Conflicts: systemd, systemd-sysv, libpam-systemd, udev, polkitd
 EOF
 dpkg-deb --build /tmp/no-systemd
-dpkg -i /tmp/no-systemd.deb
+apt-get install -yq /tmp/no-systemd.deb
 rm -r /tmp/no-systemd /tmp/no-systemd.deb
 
 apt-get install --no-install-recommends -yq \
@@ -60,7 +62,6 @@ apt-get install --no-install-recommends -yq \
     psmisc \
     rsync \
     rsyslog \
-    runit \
     strace \
     tmux \
     usbutils \

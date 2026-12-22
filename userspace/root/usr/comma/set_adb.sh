@@ -1,4 +1,5 @@
 #!/bin/bash
+# set_adb.sh <0|1>
 
 setup() {
   # Check if /config is already mounted
@@ -49,8 +50,7 @@ stop() {
   fi
 }
 
-ADB_PARAM="/data/params/d/AdbEnabled"
-if [ -f "$ADB_PARAM" ] && [ "$(< $ADB_PARAM)" == "1" ]; then
+if [ "$1" == "1" ]; then
   echo "Enabling ADB"
 
   setup
@@ -59,6 +59,5 @@ if [ -f "$ADB_PARAM" ] && [ "$(< $ADB_PARAM)" == "1" ]; then
 else
   echo "Disabling ADB"
 
-  sv down adbd
-  stop
+  sv down adbd && stop
 fi

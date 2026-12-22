@@ -8,7 +8,7 @@ echo /usr/comma/uevent_helper.sh > /sys/kernel/uevent_helper
 chmod 664 /dev/bus/usb/*/*
 find /dev/input -maxdepth 1 -type c -exec chgrp input {} + -exec chmod 666 {} +
 
-setpriv --reuid=comma --regid=comma --init-groups /usr/comma/debug.py
+setpriv --reuid=comma --regid=comma --init-groups /usr/comma/debug.py &
 
 # only on a UP: its TCAN4551s are in the devicetree
 [ -e /sys/firmware/devicetree/base/soc/spi@880000/can@1 ] && /usr/comma/ultimate_provisioning.sh

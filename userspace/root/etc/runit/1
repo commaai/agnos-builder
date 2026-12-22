@@ -1,16 +1,31 @@
 #!/bin/bash
-# PID 1 is runit, and this is the first thing it runs: set up what everything else needs, then boot.sh.
-# Services start once this is done, see /etc/runit/2.
+# PID 1 is runit, and this is the first thing it runs: boot.sh, right after what that needs, and what the services
+# need beside it. They start once both are done, see /etc/runit/2.
 
 mount -n -t proc proc /proc
 mount -n -t sysfs -o nosuid,nodev,noexec sysfs /sys
 mount -n -t tmpfs -o nosuid,nodev,mode=755,size=20% tmpfs /run
+ln -s /proc/self/fd /dev/fd
+
+# The clock can start in 1970, but never before this image was made. /run was mounted just now.
+# openpilot doesn't trust a clock that isn't past this file's date either
+epoch=/usr/lib/clock-epoch
+[ $epoch -nt /run ] && date -s "$(date -r $epoch)" > /dev/null
+
+# The log daemon isn't up yet, but it picks up the kernel's log. That one drops messages from userspace that come too fast
+echo on > /proc/sys/kernel/printk_devkmsg
+# The timeout is only a backstop, boot.sh gives up first and reports what failed.
+# Not a pipe: this would wait for a stuck job to close it.
+timeout -k 1 130 /usr/comma/boot.sh > >(while read -r line; do echo "$line"; echo "boot.sh: $line" > /dev/kmsg; done) 2>&1 &
+boot=$!
+
 mkdir /dev/pts /dev/shm /run/lock /run/sv
 mount -n -t devpts -o nosuid,noexec,gid=5,mode=620,ptmxmode=666 devpts /dev/pts
-mount -n -t tmpfs -o nosuid,nodev,mode=1777 tmpfs /dev/shm
+# openpilot's queues are here and its sockets in /tmp. at ~1 kB of memory per file,
+# something leaking files hits its memory limit before it takes the last inode
+mount -n -t tmpfs -o nosuid,nodev,mode=1777,nr_inodes=1M tmpfs /dev/shm
 mount -n -t debugfs -o nosuid,nodev,noexec debugfs /sys/kernel/debug
 mount -n -t pstore -o nosuid,nodev,noexec pstore /sys/fs/pstore
-ln -s /proc/self/fd /dev/fd
 ln -s /proc/self/fd/0 /dev/stdin
 ln -s /proc/self/fd/1 /dev/stdout
 ln -s /proc/self/fd/2 /dev/stderr
@@ -55,11 +70,9 @@ done
 install -m 0 /dev/null /run/runit.stopit
 install -m 0 /dev/null /run/runit.reboot
 
-# The log daemon isn't up yet, but it picks up the kernel's log. That one drops messages from userspace that come too fast
-echo on > /proc/sys/kernel/printk_devkmsg
-# The timeout is only a backstop, boot.sh gives up first and reports what failed.
-# Not a pipe: this would wait for a stuck job to close it.
-timeout 130 /usr/comma/boot.sh > >(while read -r line; do echo "$line"; echo "boot.sh: $line" > /dev/kmsg; done) 2>&1
+wait $boot
+# timeout made a process group. A job that's still in it mustn't touch anything once the services run
+kill -KILL -- -$boot 2> /dev/null
 
 # Services start even if some of it failed
 exit 0

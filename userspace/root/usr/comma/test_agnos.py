@@ -57,12 +57,7 @@ def read(path):
     return f.read().strip("\0\n ")
 
 def read_log():
-  log = ""
-  for path in (LOG + ".1", LOG):
-    if os.path.exists(path):
-      with open(path, errors="replace") as f:
-        log += f.read()
-  return log
+  return "\n".join(read(f) for f in (LOG + ".1", LOG) if os.path.exists(f))
 
 def refresh_rate(n=60):
   """The panel's vblanks per second, whoever's drawing."""
@@ -117,7 +112,7 @@ class ParamToggle:
 
 class TestAgnos(unittest.TestCase):
   def test_boot_jobs(self):
-    log = read(LOG)
+    log = read_log()
     for job in re.findall(r"^run_init (\w+)$", read("/usr/comma/boot.sh"), re.M):
       with self.subTest(job=job):
         self.assertTrue(re.search(rf"boot\.sh: \S*{job} done in", log))
@@ -125,15 +120,16 @@ class TestAgnos(unittest.TestCase):
   def test_services_running(self):
     # started by params, or not on every device
     skip = {"ssh", "adbd", "power_drop_monitor"}
+    log = read_log()
     for name in set(os.listdir("/etc/service")) - skip:
       with self.subTest(service=name):
         self.assertIsNotNone(service_pid(name))
         # comma is restarted by hand, and console after every login
         if name not in ("comma", "console"):
-          self.assertLess(service_started(name), 20, "it was restarted")
+          self.assertNotIn(f" {name}: exited:", log)
 
   def test_no_log_errors(self):
-    log = read(LOG)
+    log = read_log()
     for s in LOG_ERRORS:
       self.assertNotIn(s, log)
 

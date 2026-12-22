@@ -16,6 +16,9 @@ for name in "$@"; do
   ln -s /usr/comma/sv_log.sh "$sv/log/run"
 done
 
+# runsvdir waits a second if this is newer than the clock
+touch -d @0 /etc/service/
+
 # param_watcher.sh starts these
 touch /etc/sv/{ssh,adbd}/down
 

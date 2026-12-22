@@ -1,7 +1,13 @@
 #!/bin/bash
 # Runs the services in /etc/service until shutdown. Try: sudo sv status /etc/service/*, sudo sv restart comma
+# normally from stage 1. without this no service can start, not even the console
+mkdir -p /run/sv || { mount -n -t tmpfs tmpfs /run; mkdir /run/sv; }
+
 echo -1000 > /proc/self/oom_score_adj  # /usr/comma/service.sh puts it back for the services
 ulimit -Hn 524288
 ulimit -l 8192
-# without what the kernel puts in the environment. exec, since runit only restarts this if it's killed by a signal itself
-exec env -i LANG=en_US.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin runsvdir -P /etc/service
+# without what the kernel puts in the environment
+env -i LANG=en_US.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin runsvdir -P /etc/service < /dev/null
+
+# It only gets here if something killed runsvdir. Every service still has its own runsv, but when this exits, runit powers off
+exec sleep infinity

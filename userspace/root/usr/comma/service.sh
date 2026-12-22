@@ -7,7 +7,8 @@ tier=$1 user=$2
 shift 2
 
 cgroup=/sys/fs/cgroup/$tier/${PWD##*/}
-mkdir -p "$cgroup"
+# if it's there, the last run may have left something in it: finish doesn't run when its runsv is killed
+mkdir "$cgroup" 2> /dev/null || /usr/comma/sv_finish.sh
 # Files a service leaves in /dev/shm or /run stay charged to it after it dies, and without this
 # they pinned the whole background at its limit. Real services use ~20-30 MB
 [ "$tier" = app ] || echo 128M > "$cgroup/memory.max"

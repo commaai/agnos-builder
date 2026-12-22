@@ -1,3 +1,9 @@
 #!/bin/bash
-# reboot, poweroff and halt. -f does it right away, without stopping anything: runit's own only knows that as --force
-exec -a "${0##*/}" /usr/lib/runit/shutdown "${@/#-f/--force}"
+# reboot or poweroff. -f does it right away, without stopping anything
+case "$*" in
+  "") ;;
+  -f) set -- --force ;;
+  # runit's own ignores what it doesn't know
+  *) echo "usage: ${0##*/} [-f]" >&2; exit 1 ;;
+esac
+exec -a "${0##*/}" /usr/lib/runit/shutdown "$@"

@@ -26,5 +26,8 @@ rm /usr/share/glvnd/egl_vendor.d/50_mesa.json
 # nothing reads these, see boot.sh and /etc/sv
 rm -rf /usr/lib/udev /etc/udev /usr/lib/systemd /etc/systemd
 
+# these take chrony offline, or write to resolv.conf beside dns.sh
+rm /etc/ppp/ip-{up,down}.d/{chrony,0000usepeerdns} /usr/lib/NetworkManager/dispatcher.d/20-chrony-*
+
 # goes over loglevel=3 from the kernel cmdline, the serial console is slow enough that printing errors stalls boot
 rm /etc/sysctl.d/10-console-messages.conf
