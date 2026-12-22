@@ -1,12 +1,15 @@
 #!/bin/bash
 # dns.sh [<interface> [server]...]
-# Writes /run/resolv.conf: NetworkManager's servers, then those set here for an interface that it doesn't manage, like the
-# modem's. The next one is only asked when one doesn't answer. NetworkManager calls this when its own change.
+# Writes /run/dns-servers, what /etc/sv/dns asks: NetworkManager's servers, then those set here for an interface that it
+# doesn't manage, like the modem's. NetworkManager calls this when its own change.
+# In /run/resolv.conf they come after /etc/sv/dns, for when that isn't running or passes on a server's failure.
 exec 9> /run/dns-lock
 flock 9
 
 if [ -n "$1" ]; then
   for server in "${@:2}"; do echo "nameserver $server"; done > "/run/dns.$1"
 fi
-cat /run/NetworkManager/resolv.conf /run/dns.* 2> /dev/null > /run/resolv.conf.new
+cat /run/NetworkManager/resolv.conf /run/dns.* 2> /dev/null > /run/dns-servers.new
+mv /run/dns-servers.new /run/dns-servers
+(echo "nameserver 127.0.0.1"; cat /run/dns-servers) > /run/resolv.conf.new
 mv /run/resolv.conf.new /run/resolv.conf
