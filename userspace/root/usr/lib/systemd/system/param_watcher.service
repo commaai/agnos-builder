@@ -1,0 +1,10 @@
+[Unit]
+Description=Param watcher
+After=network.target
+
+[Service]
+ExecStart=/usr/comma/param_watcher.sh
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

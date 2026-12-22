@@ -14,14 +14,11 @@ systemctl enable wifi.service
 systemctl enable power_monitor.service
 systemctl enable power_drop_monitor.service
 systemctl enable brightnessd.service
-systemctl enable ssh-param-watcher.path
-systemctl enable ssh-param-watcher.service
-systemctl enable adb-param-watcher.path
-systemctl enable adb-param-watcher.service
+systemctl enable param_watcher.service
 systemctl enable avahi-daemon
 systemctl enable avahi-ssh-publish.service
 
-# Disable SSH by default, ssh-param-watcher starts it
+# Disable SSH by default, param_watcher.sh starts it
 systemctl disable ssh ssh.socket
 
 # Disable all useless systemctl services
