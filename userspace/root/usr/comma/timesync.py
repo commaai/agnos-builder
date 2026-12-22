@@ -19,8 +19,8 @@ SERVERS = {
 }
 # only asked once two of those didn't agree
 BACKUP_SERVERS = {"194.58.200.20": "ntp.se", "2a01:3f7::1": "ntp.se"}
-BACKUP_NAMES = ("time.google.com", "time.cloudflare.com", "time.facebook.com", "ntp.se",
-                "time.aws.com", "ntp.aliyun.com", "ntp.tencent.com")
+BACKUP_NAMES = ("ntp.aliyun.com", "ntp.tencent.com", "time.aws.com",
+                "ntp.se", "time.google.com", "time.cloudflare.com", "time.facebook.com")
 MIN_TIME, MAX_TIME = 1767225600, 2051222400  # 2026 to 2035, where openpilot's valid dates end
 NTP_EPOCH = 2208988800  # 1970 in seconds since 1900
 
@@ -28,10 +28,12 @@ resolved = {}  # (name, family): address
 
 
 def resolve():
+  resolved.clear()  # they can be from another network
   for name in BACKUP_NAMES:
     try:
       for family, _, _, _, address in socket.getaddrinfo(name, 123, type=socket.SOCK_DGRAM):
-        resolved[name, family] = address[0]
+        if not address[0].startswith(("0.", "127.", "::")):  # ad blockers answer these, they work without a route
+          resolved[name, family] = address[0]
     except OSError:
       pass
 
@@ -65,7 +67,7 @@ def ask(servers, timeout):
       sock.send(request)
       socks[sock] = name
     except OSError:
-      pass
+      sock = None  # closes it, it's bound to a port already
   if not socks:
     raise ConnectionError("no route")
 
@@ -87,7 +89,7 @@ def ask(servers, timeout):
 
 
 def main():
-  wait, agreed = 1, True
+  wait, agreed, confirmed = 1, True, False
   while True:
     servers = dict(SERVERS) if agreed else SERVERS | BACKUP_SERVERS
     if not agreed:
@@ -104,13 +106,14 @@ def main():
       wait, agreed = 1, True
       time.sleep(0.2)
       continue
-    if answer:
+    if answer and (agreed or not confirmed):  # one operator can't overrule two
       error, base = answer
+      confirmed = agreed
       offset = base + time.monotonic() - time.time()
       if abs(offset) > error + 0.1:
         time.clock_settime(time.CLOCK_REALTIME, base + time.monotonic())
         print(f"moved the clock by {offset:.3f} s", flush=True)
-      elif agreed:
+      if agreed and error < 0.25:  # not while LTE wakes up or is busy, nothing corrects it later
         return
     time.sleep(max(0, start + wait - time.monotonic()))
     wait = min(wait * 1.5, 60)  # reached after ~3 minutes
