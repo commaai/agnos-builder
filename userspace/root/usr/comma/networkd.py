@@ -185,6 +185,12 @@ def new_keyfile(ssid: str, password: str, hidden: bool = False, hotspot: bool = 
   return cp
 
 
+def get_metered(cp: configparser.ConfigParser) -> str:
+  """For id_str, hardware.py reads it from there"""
+  metered = cp.get("connection", "metered", fallback="")
+  return metered if metered in ("1", "2") else "0"
+
+
 def get_password(cp: configparser.ConfigParser) -> str:
   """"" if it's open. Never for a WPA network whose file is damaged, or we'd join anyone's open network of that name"""
   if "ipv4" in cp and "wifi-security" not in cp:
@@ -526,8 +532,7 @@ class Networkd:
     for ssid, (path, cp) in {keyfile_ssid(cp): (path, cp) for path, cp in read_keyfiles() if cp is not None and not is_hotspot(cp)}.items():
       self.used = max(self.used, int(os.path.getmtime(path)))
       settings = client_settings(ssid, get_password(cp), cp.get("wifi", "hidden", fallback="") == "true")
-      metered = cp.get("connection", "metered", fallback="")  # hardware.py reads it from id_str
-      settings |= {"priority": str(int(os.path.getmtime(path)) - 2**31), "id_str": f'"{metered if metered in ("1", "2") else 0}"'}
+      settings |= {"priority": str(int(os.path.getmtime(path)) - 2**31), "id_str": f'"{get_metered(cp)}"'}
       try:
         self.saved[ssid] = Saved(self.ctrl.add_network(settings), path, cp)
       except ValueError as e:
@@ -644,7 +649,9 @@ class Networkd:
   def do_connect(self, ssid: str, password: str, hidden: bool):
     cp = new_keyfile(ssid, password, hidden)
     get_password(cp)  # a bad one or a bad name doesn't cost the network we're on
-    nid = self.ctrl.add_network({"id_str": '"0"', **client_settings(ssid, password, hidden)})
+    if ssid in self.saved:  # only a new password
+      cp["connection"]["metered"] = get_metered(self.saved[ssid].cp)
+    nid = self.ctrl.add_network({"id_str": f'"{get_metered(cp)}"', **client_settings(ssid, password, hidden)})
     self.select(ssid, nid, cp)
     self.temporary = nid
 
