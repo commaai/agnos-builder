@@ -118,7 +118,8 @@ def main():
       if agreed and error < 0.25:  # not while LTE wakes up or is busy, nothing corrects it later
         return
     time.sleep(max(0, start + wait - time.monotonic()))
-    wait = min(wait * 1.5, 30)  # reached after ~75 s
+    # slower only if servers answer. Without an answer there's no internet yet, and setup waits for the clock once there is
+    wait = min(wait * 1.5, 30 if answer else 5)
 
 
 if __name__ == "__main__":
