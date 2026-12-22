@@ -72,6 +72,9 @@ ln -s /data/tmp/vscode-server ~/.cursor-server
 ln -s /data/tmp/vscode-server ~/.windsurf-server
 
 while true; do
+  # a power cut right after the install can leave it empty, that would be a boot to nothing
+  [ -s $CONTINUE ] || rm -f $CONTINUE
+
   handle_setup_keys
 
   if [ -f $CONTINUE ]; then
@@ -83,11 +86,13 @@ while true; do
 
   # run setup first, it only needs the screen. the rest can happen while it starts
   "$SETUP" &
+  setup_pid=$!
   pkill -f $INSTALLER
   sudo abctl --set_success
 
   echo "waiting for installer"
   while [ ! -f $INSTALLER ]; do
+    kill -0 $setup_pid 2> /dev/null || [ -f $INSTALLER ] || { sleep 1; continue 2; }  # it ended without one, start it again
     sleep 0.1
   done
 
