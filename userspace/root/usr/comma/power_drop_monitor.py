@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 import ctypes
+import glob
 import os
 import time
 import smbus2
@@ -15,7 +16,6 @@ INA231_MASK_REG = 0x06
 INA231_LIMIT_REG = 0x07
 INA231_MASK_CONFIG = (1 << 12) # Bus undervoltage, not latching
 INA231_BUS_VOLTAGE_LSB_mV = 1.25
-VOLTAGE_FILE = "/sys/class/hwmon/hwmon1/in1_input"
 PARAM_FILE = "/data/params/d/LastPowerDropDetected"
 
 alert_pin_base = f"/sys/class/gpio/gpio{POWER_ALERT_GPIO_PIN}/"
@@ -44,13 +44,21 @@ def init_voltage_alert():
     bus.write_word_data(INA231_ADDRESS, INA231_MASK_REG, swap_word_bytes(INA231_MASK_CONFIG), force=True)
     bus.write_word_data(INA231_ADDRESS, INA231_LIMIT_REG, swap_word_bytes(int(ALERT_VOLTAGE_THRESHOLD_mV / INA231_BUS_VOLTAGE_LSB_mV)), force=True)
 
+def read_ina231(name):
+  # its number depends on the order the kernel finds things in
+  for hwmon in glob.glob("/sys/class/hwmon/hwmon*"):
+    with open(f"{hwmon}/name") as f:
+      if f.read().strip() != "ina231":
+        continue
+    with open(f"{hwmon}/{name}") as f:
+      return int(f.read())
+  raise FileNotFoundError("no ina231")
+
 def read_voltage_mV():
-  with open(VOLTAGE_FILE, "r") as f:
-    return int(f.read().strip())
+  return read_ina231("in1_input")
 
 def read_current_mA():
-  with open("/sys/class/hwmon/hwmon1/curr1_input", "r") as f:
-    return int(f.read().strip())
+  return read_ina231("curr1_input")
 
 def update_param(stage, v_initial, i_initial, v_final, i_final):
   try:
@@ -71,11 +79,13 @@ def printk(msg):
 def perform_controlled_shutdown():
   printk("Power alert received!")
 
+  # first, if this fails the screen has to stay on
+  v_initial = read_voltage_mV()
+  i_initial = read_current_mA()
+
   prev_screen_power = get_screen_power()
   set_screen_power(False)
 
-  v_initial = read_voltage_mV()
-  i_initial = read_current_mA()
   update_param("PREP", v_initial, i_initial, None, None)
 
   # Wait 100ms before checking voltage level again
@@ -118,6 +128,6 @@ if __name__ == '__main__':
         state_last = f.read().strip()
         if int(state_last) == 0:
           perform_controlled_shutdown()
-    except Exception:
-      pass
+    except Exception as e:
+      printk(repr(e))
 
