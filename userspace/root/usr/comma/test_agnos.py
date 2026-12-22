@@ -118,8 +118,8 @@ class TestAgnos(unittest.TestCase):
         self.assertTrue(re.search(rf"boot\.sh: \S*{job} done in", log))
 
   def test_services_running(self):
-    # started by params, not on every device, and stopped by the rack
-    skip = {"ssh", "adbd", "power_drop_monitor", "params"}
+    # started by params, not on every device, stopped by the rack, and done once the clock is right
+    skip = {"ssh", "adbd", "power_drop_monitor", "params", "timesync"}
     log = read_log()
     for name in set(os.listdir("/etc/service")) - skip:
       with self.subTest(service=name):
@@ -145,7 +145,7 @@ class TestAgnos(unittest.TestCase):
     background = "/sys/fs/cgroup/background"
     self.assertEqual(read(f"{background}/memory.max"), str(512 * 1024**2))
     self.assertEqual(read(f"{background}/pids.max"), "512")
-    self.assertEqual(read(f"{background}/chrony/memory.max"), str(128 * 1024**2))
+    self.assertEqual(read(f"{background}/NetworkManager/memory.max"), str(128 * 1024**2))
     self.assertEqual(run("sudo", "bash", "-c", "ulimit -Hn"), "524288")
     for path in ("/dev/pts", "/dev/shm", "/sys/kernel/debug", "/sys/fs/pstore"):
       self.assertTrue(os.path.ismount(path), path)

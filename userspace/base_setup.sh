@@ -38,7 +38,6 @@ apt-get install --no-install-recommends -yq \
     apport \
     apport-retrace \
     bc \
-    chrony \
     dnsmasq-base \
     gdb \
     git \
