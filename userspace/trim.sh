@@ -23,8 +23,8 @@ rm -f "$lib"/libgallium-*.so "$lib"/libEGL_mesa.so* "$lib"/libGLX_mesa.so*
 rm -rf "$lib"/dri "$lib"/gbm
 rm /usr/share/glvnd/egl_vendor.d/50_mesa.json
 
-# udev isn't used, see boot.sh. NetworkManager and others still depend on the package.
-dpkg --purge --force-depends udev
+# udev, polkit and logind aren't used, see boot.sh and NetworkManager.conf. NetworkManager and others still depend on the packages.
+dpkg --purge --force-depends udev polkitd libpam-systemd
 rm -rf /usr/lib/udev /etc/udev
 
 # systemd loads every unit it can reach before it starts the first job, about 1 ms each at boot.
