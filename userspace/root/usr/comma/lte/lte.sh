@@ -81,7 +81,8 @@ case "$1" in
   stop)
     echo "Stopping LTE..."
 
-    if is_online; then
+    # no waiting, services.sh gives this 5 s and the pulse has to finish. one that isn't up gets reset at the next start
+    if is_modem_up; then
       power_button
     fi
 
