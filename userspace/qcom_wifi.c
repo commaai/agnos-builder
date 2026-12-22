@@ -1,5 +1,13 @@
-// The Wi-Fi firmware runs on the modem subsystem, and these are the services it needs from Linux.
-// They're over the kernel's IPC router, see net/ipc_router and include/uapi/linux/msm_ipc.h.
+/*
+ * The Wi-Fi firmware runs on the modem subsystem, and needs these services from Linux.
+ * They're over the kernel's IPC router, see net/ipc_router and include/uapi/linux/msm_ipc.h.
+ *
+ * This replaces Qualcomm's closed daemons:
+ *   rmt_storage: reads and writes the modem's storage partitions for it
+ *   pdmappersvc: tells the kernel which part of the modem runs Wi-Fi, so it can watch for restarts
+ *   tftp_server: sends the modem the Wi-Fi firmware, wlanmdsp.mbn
+ *   cnss_daemon: sends the Wi-Fi firmware the board data for this device's antennas
+ */
 #include <arpa/inet.h>
 #include <err.h>
 #include <errno.h>
