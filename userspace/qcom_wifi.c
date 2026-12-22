@@ -39,6 +39,8 @@ struct ipc_addr { uint32_t family, type, a, b, reserved; };
 static int ipc_socket(void) {
   int fd = socket(AF_MSM_IPC, SOCK_DGRAM, 0);
   if (fd < 0) err(1, "socket");
+  // A modem that crashes may never take what we send. 5 seconds: the router takes this in jiffies as ms, and those are 10 ms
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &(struct timeval){.tv_sec = 50}, sizeof(struct timeval));
   return fd;
 }
 
@@ -269,8 +271,6 @@ static void tftp(void) {
     ssize_t n = ipc_recv(tftp_fd, req, sizeof(req) - 2, &from, -1);
     if (n < 0) err(1, "tftp");
     int conn = ipc_socket(), file = open(WLAN_FW, O_RDONLY);
-    // 5 seconds. the router takes this in jiffies as ms, and those are 10 ms
-    setsockopt(conn, SOL_SOCKET, SO_SNDTIMEO, &(struct timeval){.tv_sec = 50}, sizeof(struct timeval));
     if (connect(conn, (void *)&from, sizeof(from)) == 0 && !tftp_send(conn, file, req, req + n)) {
       printf("failed: %s\n", req + 2);
       send(conn, "\0\5\0\1", 5, MSG_DONTWAIT);
@@ -404,9 +404,10 @@ int main(void) {
   // https://github.com/commaai/agnos-kernel-sdm845/blob/8b0e4d289b246a5cc1b0484b25a3f9f8d4772544/drivers/soc/qcom/subsystem_restart.c#L1215-L1251
   if ((modem_fd = open("/dev/subsys_modem", O_RDONLY)) < 0) err(1, "/dev/subsys_modem");
   for (pid_t pid; (pid = wait(NULL)) > 0;) {
-    sleep(1);
     for (int i = 0; i < 4; i++) {
-      if (pids[i] == pid) pids[i] = start(i);
+      if (pids[i] != pid) continue;
+      sleep(1);
+      pids[i] = start(i);
     }
   }
 }

@@ -254,7 +254,7 @@ class Dhcp:
     self.mac = bytes.fromhex(Path(f"/sys/class/net/{iface}/address").read_text().strip().replace(":", ""))
     attach_filter(self.sock, self.mac)
     self.sock.bind((iface, 0x0800))
-    self.bound, self.expires = "", 0.
+    self.bound, self.net, self.expires = "", "", 0.
     self.start(ip)
 
   def start(self, ip: str):
@@ -340,7 +340,7 @@ class Dhcp:
   def apply(self, ip: str, opts: dict[int, bytes]) -> bool:
     routers, dns = ([socket.inet_ntoa(a) for a in re.findall(b"(?s)....", opts.get(k, b"")) if any(a)] for k in (3, 6))
     net = ipaddress.ip_interface(f"{ip}/{int.from_bytes(opts.get(1, b'')[:4], 'big').bit_count() or 24}")
-    if self.bound not in ("", ip):
+    if self.bound and str(net) != self.net:  # also the mask, a second address and route would stay
       flush(self.iface)
     # the kernel's own route for the subnet would be at metric 0, ahead of all others
     ok = run("ip", "addr", "replace", str(net), "broadcast", "+", "dev", self.iface, "noprefixroute") and \
@@ -354,7 +354,7 @@ class Dhcp:
     set_dns(self.iface, (dns or ["8.8.8.8", "1.1.1.1"]) if routers else [])  # a car's or lab's Ethernet doesn't know the internet's names
     if ip != self.bound:
       log.info("%s has %s", self.iface, ip)
-    self.bound = ip
+    self.bound, self.net = ip, str(net)
     return True
 
 
