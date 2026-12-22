@@ -123,6 +123,16 @@ class TestAgnos(unittest.TestCase):
     self.assertGreater(t, 0)
     self.assertLess(t, MAX_BOOT_TIME)
 
+  def test_sysctls(self):
+    self.assertEqual(read("/proc/sys/vm/dirty_expire_centisecs"), "200")
+    self.assertTrue(read("/proc/sys/kernel/core_pattern").startswith("|/usr/share/apport/apport "))
+
+  def test_firewall(self):
+    self.assertTrue(int(read("/sys/class/net/lo/flags"), 16) & 1)
+    for cmd in ("iptables-save", "ip6tables-save"):
+      for interface in ("wwan0", "ppp0"):
+        self.assertIn(f"-A INPUT -i {interface} -j DROP", run("sudo", cmd))
+
   def test_rootfs_readonly(self):
     self.assertTrue(os.statvfs("/").f_flag & os.ST_RDONLY)
 

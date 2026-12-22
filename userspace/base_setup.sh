@@ -22,7 +22,7 @@ apt-get install --no-install-recommends -yq \
     dnsmasq-base \
     gdb \
     git \
-    iptables-persistent \
+    iptables \
     iputils-ping \
     jq \
     kmod \
@@ -57,9 +57,14 @@ usermod -aG root,video,gpio,adm,gpu,audio,disk,dialout,systemd-journal,netdev "$
 echo "$USERNAME ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
 
 # Kernel and scheduling settings.
+rm /etc/sysctl.d/10-bufferbloat.conf  # this kernel doesn't have fq_codel, and sysctl fails if one doesn't exist
 echo "net.ipv4.conf.all.rp_filter = 2" >> /etc/sysctl.conf
 echo "vm.dirty_expire_centisecs = 200" >> /etc/sysctl.conf
 echo "kernel.sched_boost = 1" >> /etc/sysctl.conf
+# native crashes go to apport, for openpilot's tombstoned. its own way to set this takes a slow Python start
+echo "kernel.core_pattern = |/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -F%F -- %E" >> /etc/sysctl.conf
+echo "kernel.core_pipe_limit = 10" >> /etc/sysctl.conf
+echo "fs.suid_dumpable = 2" >> /etc/sysctl.conf
 echo "$USERNAME - rtprio 100" >> /etc/security/limits.conf
 echo "$USERNAME - nice -10" >> /etc/security/limits.conf
 

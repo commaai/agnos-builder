@@ -121,7 +121,17 @@ function mount_var {
   mount -t tmpfs -o rw,nosuid,nodev,size=128M,mode=755 tmpfs /var
   mkdir /var/log
   mount -t tmpfs -o rw,nosuid,nodev,size=128M,mode=755 tmpfs /var/log
-  systemd-tmpfiles --create /usr/comma/tmpfiles.conf
+  # the rest of /var, enough for services and apt to be happy. systemd-tmpfiles-setup makes some of it too, but only
+  # after this is done, and clients like openpilot's D-Bus connection use /var/run paths right away
+  ln -s ../run /var/run
+  ln -s ../run/lock /var/lock
+  mkdir -p /var/{cache,lib/dpkg,spool/cron/atjobs}
+  touch /var/lib/dpkg/{lock-frontend,status}
+  mkdir -m 1777 /var/tmp
+  mkdir -m 3777 /var/crash
+  install -d -o comma -g comma -m 700 /var/tmp/xdg
+  # the first units with a mount namespace all try to create this, and systemd before v257 fails the ones that lose the race
+  mkdir -p /run/systemd/incoming
 }
 
 function mount_home {
@@ -216,6 +226,17 @@ function start_sound {
 function set_firmware_timeout {
   # nothing in userspace provides firmware, a request for a missing one would wait 60s
   echo 1 > /sys/class/firmware/timeout
+}
+
+function set_sysctls {
+  sysctl -q --system
+}
+
+function setup_network {
+  ip link set lo up
+  # the firewall goes up before anything can bring up another interface
+  iptables-restore /etc/iptables/rules.v4
+  ip6tables-restore /etc/iptables/rules.v6
 }
 
 function set_hostname {
@@ -353,6 +374,8 @@ run_init start_venus
 run_init start_cdsp
 run_init start_sound
 run_init set_firmware_timeout
+run_init set_sysctls
+run_init setup_network
 run_init set_hostname
 run_init setup_devices
 run_init setup_gpios

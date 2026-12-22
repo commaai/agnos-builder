@@ -1,10 +1,10 @@
 #!/usr/bin/env python
+import ctypes
 import os
 import time
 import smbus2
 import select
 import datetime
-import subprocess
 
 ALERT_VOLTAGE_THRESHOLD_mV = 4000
 
@@ -96,7 +96,8 @@ def perform_controlled_shutdown():
   set_screen_power(False)
 
   printk("Halt")
-  subprocess.call(["/usr/sbin/halt", "-f"])
+  os.sync()
+  ctypes.CDLL(None).reboot(0xCDEF0123)  # RB_HALT_SYSTEM
 
 if __name__ == '__main__':
   init_alert_pin()
