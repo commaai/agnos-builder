@@ -245,7 +245,9 @@ static bool tftp_send(int fd, int file, char *req, char *end) {
   while (!is_write && acked < last) {
     if (ipc_recv(fd, &p, sizeof(p), &from, 5000) < 4) return false;
     if (p.op != htons(ACK)) break;  // it only wanted the size
-    acked += (uint16_t)(ntohs(p.block) - acked);
+    uint16_t more = ntohs(p.block) - acked;
+    if (more > wsize) continue;  // an old one
+    acked += more;
     for (long i = acked; i < last && i < acked + wsize; i++) {
       long len = rsize - i * blksize < blksize ? rsize - i * blksize : blksize;
       p.op = htons(DATA);
