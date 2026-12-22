@@ -41,8 +41,8 @@ def init_alert_pin():
 
 def init_voltage_alert():
   with smbus2.SMBus(INA231_BUS) as bus:
-    bus.write_word_data(INA231_ADDRESS, INA231_MASK_REG, swap_word_bytes(INA231_MASK_CONFIG), force=True)
     bus.write_word_data(INA231_ADDRESS, INA231_LIMIT_REG, swap_word_bytes(int(ALERT_VOLTAGE_THRESHOLD_mV / INA231_BUS_VOLTAGE_LSB_mV)), force=True)
+    bus.write_word_data(INA231_ADDRESS, INA231_MASK_REG, swap_word_bytes(INA231_MASK_CONFIG), force=True)
 
 def read_voltage_mV():
   with smbus2.SMBus(INA231_BUS) as bus:
@@ -65,10 +65,11 @@ def printk(msg):
   print(msg)
 
 def perform_controlled_shutdown():
-  printk("Power alert received!")
-
   # first, if this fails the screen has to stay on
   v_initial = read_voltage_mV()
+  if v_initial > ALERT_VOLTAGE_THRESHOLD_mV:
+    return
+  printk("Power alert received!")
 
   prev_screen_power = get_screen_power()
   set_screen_power(False)
@@ -114,10 +115,11 @@ if __name__ == '__main__':
   # Interrupt loop
   while True:
     try:
-      po.poll(1000)
       f.seek(0)
-      if int(f.read()) == 0:  # also if it still is, after a failed try
+      if int(f.read()) == 0:
         perform_controlled_shutdown()
-    except Exception as e:
+      po.poll(1000)
+    except Exception as e:  # try again while there's still power
       printk(repr(e))
+      time.sleep(0.05)
 
