@@ -584,7 +584,9 @@ class Modem:
             peer = parts[parts.index("peer") + 1].split("/")[0]
           break
       if ip:
-        if self._ppp.maybe_install_routes(ip, peer):
+        self._ppp.maybe_install_routes(ip, peer)
+        # until it's there: the modem doesn't answer while another process has the port
+        if not DNS_PATH.exists():
           self._ppp.install_dns(self._read_cellular_dns())
         return {"ip_address": ip, "connected": True}
       if self.S["connected"]:
