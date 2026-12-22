@@ -26,7 +26,7 @@ Maintainer: comma
 Depends: runit, sysuser-helper, systemd-standalone-sysusers
 Description: stands in for systemd, udev and polkit
 Provides: systemd (= 255.4), systemd-sysv, libpam-systemd, default-logind, logind, udev (= 255.4), polkitd
-Conflicts: systemd, systemd-sysv, libpam-systemd, udev, polkitd
+Conflicts: systemd, systemd-sysv, systemd-timesyncd, libpam-systemd, udev, polkitd
 EOF
 dpkg-deb --build /tmp/no-systemd
 apt-get install -yq /tmp/no-systemd.deb

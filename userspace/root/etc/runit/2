@@ -1,12 +1,10 @@
 #!/bin/bash
-# Runs the services in /etc/service until shutdown. Try: sudo sv status /etc/service/*, sudo sv restart comma
+# Runs the services in /etc/service until shutdown. runit reboots if this dies. Try: sudo sv status /etc/service/*, sudo sv restart comma
 # normally from stage 1. without this no service can start, not even the console
 mkdir -p /run/sv || { mount -n -t tmpfs tmpfs /run; mkdir /run/sv; }
 
 echo -1000 > /proc/self/oom_score_adj  # /usr/comma/service.sh puts it back for the services
+# exec: runit passes on the ALRM that installing a package sends it, and a shell would die of that.
 # without what the kernel puts in the environment. service.sh sets the user's for the ones that aren't root
-env -i LANG=en_US.UTF-8 HOME=/root USER=root LOGNAME=root SHELL=/bin/bash \
+exec env -i LANG=en_US.UTF-8 HOME=/root USER=root LOGNAME=root SHELL=/bin/bash \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin runsvdir -P /etc/service < /dev/null
-
-# It only gets here if something killed runsvdir. Every service still has its own runsv, but when this exits, runit reboots
-exec sleep infinity

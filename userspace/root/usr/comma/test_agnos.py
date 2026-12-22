@@ -130,14 +130,17 @@ class TestAgnos(unittest.TestCase):
 
   def test_init(self):
     self.assertEqual(run("sudo", "readlink", "/proc/1/exe"), "/usr/sbin/runit")
+    # installing a package does this, and it must not end anything
+    services = run("pgrep", "-o", "runsvdir")
+    subprocess.run(["sudo", "kill", "-ALRM", "1"], check=True)
+    time.sleep(1)
+    self.assertEqual(run("pgrep", "-o", "runsvdir"), services)
     # a package can bring these back
     for path in ("/usr/lib/systemd/systemd", "/usr/bin/udevadm", "/usr/lib/polkit-1/polkitd"):
       self.assertFalse(os.path.exists(path), path)
 
   def test_stage_1(self):
     # nothing reports a line that fails in /etc/runit/1
-    self.assertIn("cpuset,cpu:/background\n", read("/proc/1/cgroup") + "\n")
-    self.assertEqual(run("ionice", "-p", "1"), "idle")
     self.assertEqual(int(read("/proc/irq/default_smp_affinity"), 16), 3)
     background = "/sys/fs/cgroup/background"
     self.assertEqual(read(f"{background}/memory.max"), str(512 * 1024**2))
@@ -146,6 +149,23 @@ class TestAgnos(unittest.TestCase):
     self.assertEqual(run("sudo", "bash", "-c", "ulimit -Hn"), "524288")
     for path in ("/dev/pts", "/dev/shm", "/sys/kernel/debug", "/sys/fs/pstore"):
       self.assertTrue(os.path.ismount(path), path)
+
+  def test_background(self):
+    # service.sh and sv_log.sh put them there. everything else is the app's
+    app = {"adbd", "comma", "console", "magic"}
+    cpusets = "/dev/cpusets/background"
+    self.assertEqual(read(f"{cpusets}/cpuset.cpus"), "0-1")
+    self.assertEqual(read(f"{cpusets}/cpu.shares"), "64")
+    self.assertEqual(read(f"{cpusets}/cpu.rt_runtime_us"), "0")
+    background = set(read(f"{cpusets}/cgroup.procs").split())
+    for d in glob.glob("/etc/service/*") + glob.glob("/etc/service/*/log"):
+      name = d.removeprefix("/etc/service/")
+      pid = service_pid(name)
+      if pid is None:
+        continue
+      with self.subTest(service=name):
+        self.assertEqual(str(pid) in background, name not in app)
+        self.assertEqual(run("ionice", "-p", str(pid)) == "idle", name not in app)
 
   def test_uevent_helper(self):
     self.assertEqual(read("/sys/kernel/uevent_helper"), "/usr/comma/uevent_helper.sh")
