@@ -1,4 +1,4 @@
 #!/bin/bash
 # With Ubuntu 24.04 and 4.9 Kernel, the console is not properly hung up when the getty is started. Force hangup with this.
 stty -F /dev/ttyMSM0 hupcl
-exec /usr/comma/service.sh app root setsid /sbin/agetty -o '-p -- \\u' --keep-baud 115200,57600,38400,9600 ttyMSM0 linux
+exec /usr/comma/service.sh app root setsid /sbin/agetty -o '-p -- \u' --keep-baud 115200,57600,38400,9600 ttyMSM0 linux
