@@ -83,7 +83,7 @@ class ParamToggle:
 
   def __enter__(self):
     # the rack stops the watcher so it can always log in
-    if service_pid("params") is None:
+    if service_pid("param_watcher") is None:
       raise unittest.SkipTest("nothing watches the params")
     self.was_active = service_pid(self.service) is not None
     try:
@@ -104,8 +104,7 @@ class ParamToggle:
     else:
       with open(self.path, "w") as f:
         f.write(self.orig)
-    # the watcher looks once a second
-    time.sleep(3)
+    time.sleep(3)  # param_watcher.sh looks once a second
     if (service_pid(self.service) is not None) != self.was_active:
       subprocess.run(["sudo", "sv", "up" if self.was_active else "down", self.service], check=True)
 
@@ -119,7 +118,7 @@ class TestAgnos(unittest.TestCase):
 
   def test_services_running(self):
     # started by params, not on every device, stopped by the rack, and done once the clock is right
-    skip = {"ssh", "adbd", "power_drop_monitor", "params", "timesync"}
+    skip = {"ssh", "adbd", "power_drop_monitor", "param_watcher", "timesync"}
     log = read_log()
     for name in set(os.listdir("/etc/service")) - skip:
       with self.subTest(service=name):
