@@ -183,9 +183,11 @@ class PPPSession:
     return self._fails
 
   def maybe_install_routes(self, ip: str, peer: str) -> bool:
-    """Install routes if peer changed; kill the session on failure so the state machine reconnects."""
-    if not peer or peer == self._peer:
+    """Install routes if peer changed, returns if they're there. Kills the session on failure so the state machine reconnects."""
+    if not peer:
       return False
+    if peer == self._peer:
+      return True
     try:
       IPv4Address(ip)
       IPv4Address(peer)
@@ -234,6 +236,7 @@ class Modem:
     self._apn = ""  # blank = network-provided via PCO
     self._roaming_allowed = True
     self._initializing = False  # see _at
+    self._at_inode = 0
     self.S = INITIAL_STATE.copy()
 
   @staticmethod
@@ -279,8 +282,9 @@ class Modem:
         while command:
           command = command[os.write(serial_fd, command):]
         lines = []
+        deadline = time.monotonic() + 5  # for all of it: the GPS port never stops talking
         while True:
-          raw = _read_line(serial_fd, 5)
+          raw = _read_line(serial_fd, deadline - time.monotonic())
           if not raw:
             raise TimeoutError("AT timeout")
           line = raw.decode(errors="ignore").strip()
@@ -361,6 +365,7 @@ class Modem:
 
     for link, tty in zip((AT_PORT, PPP_PORT), reversed(ports)):
       subprocess.run(["sudo", "ln", "-sfn", os.path.basename(tty), link], capture_output=True)
+    self._at_inode = os.stat(AT_PORT).st_ino
     logging.info(f"AT port {ports[1]}, PPP port {ports[0]}")
     return True
 
@@ -456,14 +461,16 @@ class Modem:
       logging.warning(f"PPP fail {self._ppp.fails}/{self._ppp.MAX_FAILS}, reconnecting")
       return State.DISCONNECTING
     logging.warning(f"PPP fail {self._ppp.fails}/{self._ppp.MAX_FAILS}, retrying")
+    self._ppp.cleanup_routes()
     self._ppp.reset_data_port()
     self._ppp.start()
     return State.CONNECTED
 
   def _setup_changed(self) -> bool:
     """What _initialize() set up isn't there anymore, or isn't what's wanted"""
-    if not os.path.exists(AT_PORT):
-      logging.warning("the modem is gone")
+    # a new node each time it enumerates, and the same name can be another port then
+    if not os.path.exists(AT_PORT) or os.stat(AT_PORT).st_ino != self._at_inode:
+      logging.warning("the modem was reset")
       return True
     iccid = (self._atv("AT+QCCID", "+QCCID:") or "").rstrip("F")
     if iccid and iccid != self.S["iccid"]:
@@ -559,8 +566,7 @@ class Modem:
           if "peer" in parts:
             peer = parts[parts.index("peer") + 1].split("/")[0]
           break
-      if ip:
-        self._ppp.maybe_install_routes(ip, peer)
+      if ip and self._ppp.maybe_install_routes(ip, peer):
         # until it's there: the modem doesn't answer while another process has the port
         if not DNS_PATH.exists():
           self._ppp.install_dns(self._read_cellular_dns())
