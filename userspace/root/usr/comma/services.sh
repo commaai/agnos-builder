@@ -157,7 +157,7 @@ function before_ssh {
 function before_lte { /usr/comma/lte/lte.sh start; }
 function after_lte { timeout 5 /usr/comma/lte/lte.sh stop > /dev/null; }
 
-# also if it was killed
+# finish has killed pppd, and its routes went with it
 function after_modem { rm -f /dev/shm/modem /dev/shm/modem.dns; }
 
 # done once the clock is right, anything else is a crash
@@ -193,6 +193,7 @@ run_service app root adbd /usr/comma/adbd
 # sessions leave its cgroup, so they outlive it. see run_in_app_group.sh
 run_service background root ssh /usr/sbin/sshd -D
 run_service background root param_watcher /usr/comma/param_watcher.sh
+run_service background root qcom_wifi /usr/comma/qcom_wifi
 run_service background root wifi /usr/comma/wifi.sh
 run_service background root networkd /usr/bin/python3 -IB /usr/comma/networkd.py
 run_service background root lte sleep infinity
