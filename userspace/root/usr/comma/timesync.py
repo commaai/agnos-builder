@@ -17,7 +17,7 @@ SERVERS = {
   "162.159.200.1": "time.cloudflare.com", "2606:4700:f1::1": "time.cloudflare.com",
   "129.134.26.123": "time.facebook.com", "2a03:2880:ff09::123": "time.facebook.com",
 }
-# only asked once two of those didn't agree
+# only asked when one round of those wasn't enough
 BACKUP_SERVERS = {"194.58.200.20": "ntp.se", "2a01:3f7::1": "ntp.se"}
 BACKUP_NAMES = ("ntp.aliyun.com", "ntp.tencent.com", "time.aws.com",
                 "ntp.se", "time.google.com", "time.cloudflare.com", "time.facebook.com")
@@ -83,16 +83,18 @@ def ask(servers, timeout):
         error, base, name = answer[0], answer[1] - received, socks.pop(sock)
         for other in answers:
           if name != other[2] and abs(base - other[1]) < error + other[0] + 1:
-            return True, min((error, base), other[:2])
+            # the time of the more exact one, but it's only as sure as the other
+            return True, (max(error, other[0]), min((error, base), other)[1])
         answers.append((error, base, name))
   return False, min(answers)[:2] if len({name for *_, name in answers}) == 1 else None
 
 
 def main():
-  wait, agreed, confirmed = 1, True, False
+  wait, confirmed = 1, False
   while True:
-    servers = dict(SERVERS) if agreed else SERVERS | BACKUP_SERVERS
-    if not agreed:
+    servers = SERVERS
+    if wait > 1:
+      servers = SERVERS | BACKUP_SERVERS
       for (name, _), address in list(resolved.items()):
         servers.setdefault(address, name)  # an address only has one vote
       # a dead DNS can block for a long time, so not here
@@ -103,7 +105,7 @@ def main():
     try:
       agreed, answer = ask(servers, min(wait, 8))
     except ConnectionError:
-      wait, agreed = 1, True
+      wait = 1
       time.sleep(0.2)
       continue
     if answer and (agreed or not confirmed):  # one operator can't overrule two
