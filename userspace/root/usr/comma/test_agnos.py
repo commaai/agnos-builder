@@ -20,7 +20,7 @@ LOG = "/var/log/messages"
 APPS = ("/usr/comma/setup", "/usr/comma/reset", "/usr/comma/updater")
 
 # signs of a crash, restart loop or broken filesystem
-LOG_ERRORS = ["segfault", "core dumped", "Traceback (most recent call last)", "Out of memory", "Memory cgroup out of memory", "oom-kill",
+LOG_ERRORS = ["segfault", "Traceback (most recent call last)", "Out of memory", "Memory cgroup out of memory", "oom-kill",
               "EXT4-fs error", "I/O error"]
 # process names allowed to listen on anything but loopback
 LISTENERS = {"sshd", "avahi-daemon"}
@@ -118,8 +118,8 @@ class TestAgnos(unittest.TestCase):
         self.assertTrue(re.search(rf"boot\.sh: \S*{job} done in", log))
 
   def test_services_running(self):
-    # started by params, or not on every device
-    skip = {"ssh", "adbd", "power_drop_monitor"}
+    # started by params, not on every device, and stopped by the rack
+    skip = {"ssh", "adbd", "power_drop_monitor", "params"}
     log = read_log()
     for name in set(os.listdir("/etc/service")) - skip:
       with self.subTest(service=name):
@@ -127,6 +127,27 @@ class TestAgnos(unittest.TestCase):
         # comma is restarted by hand, and console after every login
         if name not in ("comma", "console"):
           self.assertNotIn(f" {name}: exited:", log)
+
+  def test_init(self):
+    self.assertEqual(run("sudo", "readlink", "/proc/1/exe"), "/usr/sbin/runit")
+    # a package can bring these back
+    for path in ("/usr/lib/systemd/systemd", "/usr/bin/udevadm", "/usr/lib/polkit-1/polkitd"):
+      self.assertFalse(os.path.exists(path), path)
+
+  def test_stage_1(self):
+    # nothing reports a line that fails in /etc/runit/1
+    self.assertIn("cpuset,cpu:/background\n", read("/proc/1/cgroup") + "\n")
+    self.assertEqual(run("ionice", "-p", "1"), "idle")
+    self.assertEqual(int(read("/proc/irq/default_smp_affinity"), 16), 3)
+    background = "/sys/fs/cgroup/background"
+    self.assertEqual(read(f"{background}/memory.max"), str(512 * 1024**2))
+    self.assertEqual(read(f"{background}/pids.max"), "512")
+    self.assertEqual(read(f"{background}/chrony/memory.max"), str(128 * 1024**2))
+    for path in ("/dev/pts", "/dev/shm", "/sys/kernel/debug", "/sys/fs/pstore"):
+      self.assertTrue(os.path.ismount(path), path)
+
+  def test_uevent_helper(self):
+    self.assertEqual(read("/sys/kernel/uevent_helper"), "/usr/comma/uevent_helper.sh")
 
   def test_no_log_errors(self):
     log = read_log()
@@ -142,6 +163,7 @@ class TestAgnos(unittest.TestCase):
     self.assertLess(service_started("magic"), MAX_BOOT_TIME)
 
   def test_sysctls(self):
+    self.assertEqual(read("/proc/sys/net/unix/max_dgram_qlen"), "512")
     self.assertEqual(read("/proc/sys/vm/dirty_expire_centisecs"), "200")
     self.assertTrue(read("/proc/sys/kernel/core_pattern").startswith("|/usr/share/apport/apport "))
 

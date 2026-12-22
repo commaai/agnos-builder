@@ -50,7 +50,8 @@ FROM agnos-base AS agnos
 COPY --from=agnos-compiler-adbd /tmp/agnos/adbd /usr/comma/adbd
 COPY --from=agnos-compiler-adbd /tmp/adbd-build/packages/modules/adb/NOTICE /usr/share/doc/adbd/NOTICE
 
-# modem.service runs the packaged modem.py (AT + IPv4 PPP).
+# /etc/sv/modem runs the packaged modem.py (AT + IPv4 PPP).
+# NetworkManager still requires libmm-glib0 for Wi-Fi/Ethernet operation.
 RUN apt-get update && \
     apt-get install -yq --no-install-recommends \
     python3 \
