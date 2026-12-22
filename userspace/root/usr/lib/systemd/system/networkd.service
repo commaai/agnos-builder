@@ -1,0 +1,13 @@
+[Unit]
+Description=Wi-Fi and Ethernet
+# also stops before wifi.service, so access points still hear that we leave
+After=boot.service wifi.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 -IB /usr/comma/networkd.py
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

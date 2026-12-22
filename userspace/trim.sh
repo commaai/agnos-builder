@@ -23,7 +23,7 @@ rm -f "$lib"/libgallium-*.so "$lib"/libEGL_mesa.so* "$lib"/libGLX_mesa.so*
 rm -rf "$lib"/dri "$lib"/gbm
 rm /usr/share/glvnd/egl_vendor.d/50_mesa.json
 
-# udev, polkit and logind aren't used, see boot.sh and NetworkManager.conf. NetworkManager and others still depend on the packages.
+# udev, polkit and logind aren't used, see boot.sh. Other packages still depend on them.
 dpkg --purge --force-depends udev polkitd libpam-systemd
 rm -rf /usr/lib/udev /etc/udev
 

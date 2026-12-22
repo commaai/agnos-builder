@@ -11,6 +11,7 @@ systemctl enable modem.service
 systemctl enable timesync.service
 systemctl enable magic.service
 systemctl enable wifi.service
+systemctl enable networkd.service
 systemctl enable power_monitor.service
 systemctl enable power_drop_monitor.service
 systemctl enable brightnessd.service
@@ -22,6 +23,7 @@ systemctl enable avahi-ssh-publish.service
 systemctl disable ssh ssh.socket
 
 # Disable all useless systemctl services
+systemctl disable wpa_supplicant.service  # networkd starts its own
 systemctl disable apt-daily-upgrade.service
 systemctl disable apt-daily.service
 systemctl disable apt-daily-upgrade.timer
@@ -48,7 +50,7 @@ systemctl disable dpkg-db-backup.timer
 
 # unused, and mounting them all at once can trip systemd's mount rate limit, holding up everything else for up to 1s
 systemctl mask sys-fs-fuse-connections.mount sys-kernel-tracing.mount sys-kernel-config.mount
-# NetworkManager waits on this at startup and nothing uses it
+# nothing uses this
 systemctl mask systemd-hostnamed.service
 
 # Promote SSH sessions, leaving the listening daemon in the background.

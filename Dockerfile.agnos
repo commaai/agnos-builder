@@ -51,7 +51,6 @@ COPY --from=agnos-compiler-adbd /tmp/agnos/adbd /usr/comma/adbd
 COPY --from=agnos-compiler-adbd /tmp/adbd-build/packages/modules/adb/NOTICE /usr/share/doc/adbd/NOTICE
 
 # modem.service runs the packaged modem.py (AT + IPv4 PPP).
-# NetworkManager still requires libmm-glib0 for Wi-Fi/Ethernet operation.
 RUN apt-get update && \
     apt-get install -yq --no-install-recommends \
     python3 \
@@ -60,8 +59,6 @@ RUN apt-get update && \
     libc6 \
     libglib2.0-0t64 \
     libgudev-1.0-0 \
-    libmm-glib0 \
-    libpolkit-gobject-1-0 \
     libsystemd0 && \
     test ! -e /lib/systemd/system/ModemManager.service
 
@@ -182,7 +179,7 @@ RUN --mount=type=bind,from=agnos,target=/rootfs,rw \
     cd /rootfs && \
     ln -sf /proc/sys/kernel/hostname etc/hostname && \
     printf "127.0.0.1    localhost.localdomain localhost\n127.0.0.1    comma\n" > etc/hosts && \
-    ln -sf /run/systemd/resolve/stub-resolv.conf etc/resolv.conf && \
+    ln -sf /run/networkd/resolv.conf etc/resolv.conf && \
     setcap cap_net_raw+ep bin/ping && \
     printf "%s\n%s\n" "$GIT_HASH" "$BUILD_DATETIME" > BUILD && \
     mkdir /out && \
