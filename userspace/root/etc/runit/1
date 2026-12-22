@@ -18,8 +18,9 @@ epoch=/usr/lib/clock-epoch
 # The log daemon isn't up yet, but it picks up the kernel's log. That one drops messages from userspace that come too fast
 echo on > /proc/sys/kernel/printk_devkmsg
 # The timeout is only a backstop, boot.sh gives up first and reports what failed.
-# Not a pipe: this would wait for a stuck job to close it.
-timeout -k 1 130 /usr/comma/boot.sh > >(while IFS= read -r line; do echo "$line"; echo "boot.sh: $line" > /dev/kmsg; done) 2>&1 &
+# Not a pipe: this would wait for a stuck job to close it. The last lines can still be on their way when this exits,
+# which hangs up the console, so ignore that and write to the slow console last.
+timeout -k 1 130 /usr/comma/boot.sh > >(trap '' HUP; while IFS= read -r line; do echo "boot.sh: $line" > /dev/kmsg; echo "$line"; done) 2>&1 &
 boot=$!
 
 mkdir /dev/pts /dev/shm /run/lock /run/sv
