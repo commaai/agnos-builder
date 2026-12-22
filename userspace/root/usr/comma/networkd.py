@@ -467,11 +467,12 @@ class Networkd:
   # *** interfaces ***
 
   def drop(self, iface: str):
+    if iface == IFACE:
+      IP_FORWARD.write_text("0")
     flush(iface)
     if (dhcp := self.leases.pop(iface, None)) is not None:
       dhcp.sock.close()
     if iface == IFACE and self.dnsmasq is not None:
-      IP_FORWARD.write_text("0")
       self.dnsmasq.kill()
       self.dnsmasq.wait()
       self.dnsmasq = None
@@ -492,7 +493,6 @@ class Networkd:
       self.wrong_password = ""
       self.only_looked = False
       self.enable_at = float("inf")
-      IP_FORWARD.write_text("0")
     self.drop(iface)
 
   def ethernet(self, iface: str):
