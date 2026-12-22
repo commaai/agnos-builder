@@ -44,9 +44,9 @@ def parse(response, cookie, round_trip):
     return None
   flags, stratum, delay, dispersion, origin, receive, transmit = struct.unpack("!BB2xiI12x8sQQ", response)
   held = (transmit - receive) / 2**32
-  # half of the time on the network is taken as the way back. NTP's seconds wrap in 2036
+  # half of the time on the network is taken as the way back
   error = (round_trip - held) / 2
-  now = (transmit - (NTP_EPOCH << 32)) % 2**64 / 2**32 + error
+  now = transmit / 2**32 - NTP_EPOCH + error
   # from a server (mode 4) with a synced clock (leap isn't 3, stratum is 1 to 15) that's within 5 s
   good = origin == cookie and flags & 7 == 4 and flags >> 6 != 3 and 1 <= stratum <= 15 and \
     (delay / 2 + dispersion) / 2**16 < 5 and 0 <= held <= round_trip and MIN_TIME < now < MAX_TIME
@@ -116,7 +116,7 @@ def main():
       if agreed and error < 0.25:  # not while LTE wakes up or is busy, nothing corrects it later
         return
     time.sleep(max(0, start + wait - time.monotonic()))
-    wait = min(wait * 1.5, 60)  # reached after ~3 minutes
+    wait = min(wait * 1.5, 30)  # reached after ~75 s
 
 
 if __name__ == "__main__":
