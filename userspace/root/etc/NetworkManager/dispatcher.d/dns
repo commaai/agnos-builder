@@ -1,2 +1,2 @@
 #!/bin/bash
-[ "$2" != dns-change ] || exec /usr/comma/dns.sh
+exec /usr/comma/dns.sh
