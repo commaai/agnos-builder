@@ -33,10 +33,9 @@ mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
 mount -t tmpfs -o nosuid,nodev,mode=755,size=20% tmpfs /run
 # the log goes through the kernel's, which drops messages from userspace that come too fast
 echo on > /proc/sys/kernel/printk_devkmsg
-# The clock can start in 1970, but never before this image was made. /run was mounted just now.
-# openpilot doesn't trust a clock that isn't past this file's date either. Before the jobs, they time out by the clock
-epoch=/usr/lib/clock-epoch
-[ $epoch -nt /run ] && date -s "$(date -r $epoch)" > /dev/null
+# The clock starts in 1970. openpilot knows that a date this old isn't right yet, timesync.py sets the real one.
+# Before the jobs, they time out by the clock
+date -s 2024-01-01 > /dev/null
 trap - ERR
 
 # run_init <function>

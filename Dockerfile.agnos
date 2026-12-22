@@ -138,8 +138,6 @@ RUN /tmptmp/readonly_setup.sh && rm -rf /tmptmp
 
 # copy version file
 COPY VERSION /VERSION
-# boot.sh starts the clock here at the earliest. openpilot trusts it from a day later on
-RUN touch -d '2 days ago' /usr/lib/clock-epoch
 
 # ################# #
 # #### Cleanup #### #
