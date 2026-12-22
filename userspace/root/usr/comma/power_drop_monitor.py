@@ -46,11 +46,11 @@ def init_voltage_alert():
 
 def read_ina231(name):
   # its number depends on the order the kernel finds things in
-  for hwmon in glob.glob("/sys/class/hwmon/hwmon*"):
-    with open(f"{hwmon}/name") as f:
+  for path in glob.glob("/sys/class/hwmon/hwmon*/name"):  # not all have one
+    with open(path) as f:
       if f.read().strip() != "ina231":
         continue
-    with open(f"{hwmon}/{name}") as f:
+    with open(os.path.join(os.path.dirname(path), name)) as f:
       return int(f.read())
   raise FileNotFoundError("no ina231")
 
