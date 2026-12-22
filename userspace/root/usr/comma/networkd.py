@@ -42,12 +42,7 @@ SCAN_PERIOD = 5  # while the UI shows the networks
 
 DEFAULT_HOTSPOT_PASSWORD = "swagswagcomma"
 HOTSPOT_FREQUENCY = "2437"
-HOTSPOT_IP = "192.168.43.1"
-HOTSPOT_RULES = [  # (table, rule). Phones can connect out with their own addresses, and nobody in
-  ("nat", ["POSTROUTING", "-s", f"{HOTSPOT_IP}/24", "!", "-d", f"{HOTSPOT_IP}/24", "-j", "MASQUERADE"]),
-  ("filter", ["FORWARD", "-o", IFACE, "-m", "conntrack", "!", "--ctstate", "ESTABLISHED,RELATED", "-j", "DROP"]),
-  ("filter", ["FORWARD", "-i", IFACE, "!", "-s", f"{HOTSPOT_IP}/24", "-j", "DROP"]),
-]
+HOTSPOT_IP = "192.168.43.1"  # /etc/iptables/rules.v4 has its network
 
 SO_ATTACH_FILTER = 26
 DISCOVER, OFFER, REQUEST, ACK, NAK = 1, 2, 3, 5, 6
@@ -415,18 +410,9 @@ def import_from_netplan():
 IP_FORWARD = Path("/proc/sys/net/ipv4/ip_forward")
 
 
-def stop_hotspot():
-  IP_FORWARD.write_text("0")  # first: never without the rules
-  run("pkill", "-f", f"^dnsmasq .*--interface={IFACE} ", may_fail=True)
-  for table, rule in HOTSPOT_RULES:
-    run("iptables", "-t", table, "-D", *rule, may_fail=True)
-
-
 def start_hotspot(share: bool) -> subprocess.Popen | None:
-  stop_hotspot()
-  if not all(run("iptables", "-t", table, "-A", *rule) for table, rule in HOTSPOT_RULES):
+  if not run("ip", "addr", "replace", f"{HOTSPOT_IP}/24", "dev", IFACE):
     return None
-  run("ip", "addr", "replace", f"{HOTSPOT_IP}/24", "dev", IFACE)
   if share:
     IP_FORWARD.write_text("1")
   return subprocess.Popen(["dnsmasq", "--keep-in-foreground", "--conf-file=/dev/null", "--bind-interfaces", f"--interface={IFACE}", "--except-interface=lo",
@@ -485,7 +471,9 @@ class Networkd:
     if (dhcp := self.leases.pop(iface, None)) is not None:
       dhcp.sock.close()
     if iface == IFACE and self.dnsmasq is not None:
-      stop_hotspot()
+      IP_FORWARD.write_text("0")
+      self.dnsmasq.kill()
+      self.dnsmasq.wait()
       self.dnsmasq = None
 
   def reset(self, iface: str):
@@ -504,7 +492,7 @@ class Networkd:
       self.wrong_password = ""
       self.only_looked = False
       self.enable_at = float("inf")
-      stop_hotspot()
+      IP_FORWARD.write_text("0")
     self.drop(iface)
 
   def ethernet(self, iface: str):
