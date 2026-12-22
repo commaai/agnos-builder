@@ -445,7 +445,7 @@ class Modem:
 
     if reg == "roaming" and not self._roaming_allowed:
       self._publish_state(registration=reg)
-      return State.SEARCHING
+      return self._searching_idle()
 
     if reg in ("home", "roaming") and greg in ("home", "roaming"):
       self._publish_state(registration=reg)
