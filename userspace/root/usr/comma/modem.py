@@ -18,7 +18,6 @@ import signal
 import string
 import struct
 import subprocess
-import tempfile
 import termios
 import time
 
@@ -263,9 +262,8 @@ class Modem:
   def _publish_state(self, **kwargs):
     self.S.update(kwargs)
     self.S["seconds_since_boot"] = time.monotonic()
-    with tempfile.NamedTemporaryFile(mode="w", dir="/dev/shm", delete=False) as f:
+    with open(STATE_PATH + ".new", "w") as f:
       json.dump(self.S, f, indent=2)
-    os.chmod(f.name, 0o644)
     os.replace(f.name, STATE_PATH)
 
   def _at(self, cmd):
