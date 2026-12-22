@@ -107,8 +107,11 @@ if __name__ == '__main__':
   po = select.poll()
   po.register(f, select.POLLPRI)
 
+  # with only the aux port plugged in there's no voltage to drop
+  while read_voltage_mV() <= ALERT_VOLTAGE_THRESHOLD_mV:
+    time.sleep(1)
+
   # Interrupt loop
-  f.read()
   while True:
     try:
       po.poll(1000)
