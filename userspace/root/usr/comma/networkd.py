@@ -225,12 +225,15 @@ def wpa_psk(ssid: str, password: str) -> str:
 
 # *** the daemon ***
 
-def run(*cmd: str, may_fail: bool = False) -> None:
+def run(*cmd: str, may_fail: bool = False) -> bool:
   try:
-    subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=True)  # everything else waits for this
-  except subprocess.SubprocessError as e:
-    if not may_fail:
-      raise OSError(f"{e} {e.stderr}") from None
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+  except subprocess.TimeoutExpired:  # everything else waits for this
+    log.error("%s hangs", " ".join(cmd))
+    return False
+  if p.returncode != 0 and not may_fail:
+    log.error("%s: %s", " ".join(cmd), p.stderr.strip())
+  return p.returncode == 0
 
 
 def attach_filter(sock: socket.socket, mac: bytes):
@@ -296,9 +299,9 @@ class Dhcp:
 
   def lose(self, why: str):
     log.warning("%s: lease %s", self.iface, why)
-    flush(self.iface)
     self.bound = ""
     self.start("")
+    flush(self.iface)
 
   def receive(self):
     p, sender = self.sock.recvfrom(2048)
@@ -319,11 +322,11 @@ class Dhcp:
       self.ask(REQUEST, {50: p[16:20], 54: opts[54]}, xid=self.xid)
     elif kind == bytes([ACK]) and any(p[16:20]) and options.get(50, p[16:20]) == p[16:20]:
       lease = max(10, int.from_bytes(opts.get(51, b"\0\0\x0e\x10")[:4], "big"))
-      try:
-        self.apply(ip, opts)
-      except OSError:
-        self.lose("not applied")
-        raise
+      if not self.apply(ip, opts):  # all of it or nothing
+        self.bound = ""
+        self.ask(DISCOVER, {}, delay=1)
+        flush(self.iface)
+        return
       self.expires = time.monotonic() + lease
       self.server = opts.get(54, b"\xff" * 4), sender[4]
       self.ask(REQUEST, {}, ip, delay=lease / 2)  # renews it
@@ -333,22 +336,25 @@ class Dhcp:
     elif kind == bytes([NAK]) and asked == REQUEST:
       self.lose("refused")
 
-  def apply(self, ip: str, opts: dict[int, bytes]):
+  def apply(self, ip: str, opts: dict[int, bytes]) -> bool:
     routers, dns = ([socket.inet_ntoa(a) for a in re.findall(b"(?s)....", opts.get(k, b"")) if any(a)] for k in (3, 6))
     net = ipaddress.ip_interface(f"{ip}/{int.from_bytes(opts.get(1, b'')[:4], 'big').bit_count() or 24}")
     if self.bound not in ("", ip):
       flush(self.iface)
     # the kernel's own route for the subnet would be at metric 0, ahead of all others
-    run("ip", "addr", "replace", str(net), "broadcast", "+", "dev", self.iface, "noprefixroute")
-    run("ip", "route", "replace", str(net.network), "dev", self.iface, "src", ip, "metric", self.metric)
+    ok = run("ip", "addr", "replace", str(net), "broadcast", "+", "dev", self.iface, "noprefixroute") and \
+         run("ip", "route", "replace", str(net.network), "dev", self.iface, "src", ip, "metric", self.metric)
     if routers:
-      run("ip", "route", "replace", "default", "via", routers[0], "dev", self.iface, "src", ip, "metric", self.metric, "onlink")
+      ok = ok and run("ip", "route", "replace", "default", "via", routers[0], "dev", self.iface, "src", ip, "metric", self.metric, "onlink")
     else:
       run("ip", "route", "del", "default", "dev", self.iface, "metric", self.metric, may_fail=True)  # a renewal may take it away
+    if not ok:
+      return False
     set_dns(self.iface, (dns or ["8.8.8.8", "1.1.1.1"]) if routers else [])  # a car's or lab's Ethernet doesn't know the internet's names
     if ip != self.bound:
       log.info("%s has %s", self.iface, ip)
     self.bound = ip
+    return True
 
 
 _dns: dict[str, list[str]] = {}
@@ -376,18 +382,14 @@ def write_resolv_conf():
 
 
 def flush(iface: str):
-  if iface in (name for _, name in socket.if_nameindex()):
-    run("ip", "-4", "addr", "flush", "dev", iface)
+  run("ip", "-4", "addr", "flush", "dev", iface)
   set_dns(iface, [])
 
 
 def import_from_netplan():
   """What an older AGNOS saved. Its NetworkManager kept networks as netplan YAML, which only becomes keyfiles in /run"""
   if any(NETPLAN.glob("*.yaml")):
-    try:
-      run("netplan", "generate")
-    except OSError as e:
-      log.warning("%r", e)
+    run("netplan", "generate")
   for netplan in NETPLAN_KEYFILES.glob("netplan-NM-*.nmconnection"):
     cp = configparser.ConfigParser(interpolation=None, strict=False)
     yaml = NETPLAN / f"90-NM-{netplan.name[11:47]}.yaml"  # by UUID
@@ -411,10 +413,10 @@ def stop_hotspot():
     run("iptables", "-t", table, "-D", *rule, may_fail=True)
 
 
-def start_hotspot(share: bool) -> subprocess.Popen:
+def start_hotspot(share: bool) -> subprocess.Popen | None:
   stop_hotspot()
-  for table, rule in HOTSPOT_RULES:
-    run("iptables", "-t", table, "-A", *rule)
+  if not all(run("iptables", "-t", table, "-A", *rule) for table, rule in HOTSPOT_RULES):
+    return None
   run("ip", "addr", "replace", f"{HOTSPOT_IP}/24", "dev", IFACE)
   if share:
     run("sysctl", "net.ipv4.ip_forward=1")
@@ -470,7 +472,7 @@ class Networkd:
   # *** interfaces ***
 
   def drop(self, iface: str):
-    flush(iface)  # first: if it fails, the next step tries again
+    flush(iface)
     if (dhcp := self.leases.pop(iface, None)) is not None:
       dhcp.sock.close()
     if iface == IFACE and self.dnsmasq is not None:
