@@ -119,7 +119,8 @@ class TestAgnos(unittest.TestCase):
   def test_boot_jobs(self):
     log = read(LOG)
     for job in re.findall(r"^run_init (\w+)$", read("/usr/comma/boot.sh"), re.M):
-      self.assertRegex(log, rf"boot\.sh: \S*{job} done in")
+      with self.subTest(job=job):
+        self.assertTrue(re.search(rf"boot\.sh: \S*{job} done in", log))
 
   def test_services_running(self):
     # started by params, or not on every device
@@ -127,8 +128,8 @@ class TestAgnos(unittest.TestCase):
     for name in set(os.listdir("/etc/service")) - skip:
       with self.subTest(service=name):
         self.assertIsNotNone(service_pid(name))
-        # comma is restarted by hand
-        if name != "comma":
+        # comma is restarted by hand, and console after every login
+        if name not in ("comma", "console"):
           self.assertLess(service_started(name), 20, "it was restarted")
 
   def test_no_log_errors(self):
