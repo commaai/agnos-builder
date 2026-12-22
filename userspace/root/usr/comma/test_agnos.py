@@ -15,12 +15,13 @@ import time
 import unittest
 
 PARAMS = "/data/params/d"
+LOG = "/var/log/messages"
 APPS = ("/usr/comma/setup", "/usr/comma/reset", "/usr/comma/updater")
 
 # signs of a crash, restart loop or broken filesystem
-JOURNAL_ERRORS = ["segfault", "core dumped", "Traceback (most recent call last)", "Main process exited, code=",
-                  "start request repeated too quickly", "Failed to start", "Out of memory", "Memory cgroup out of memory", "oom-kill",
-                  "EXT4-fs error", "I/O error"]
+LOG_ERRORS = ["segfault", "core dumped", "Traceback (most recent call last)", "Main process exited, code=",
+              "start request repeated too quickly", "Failed to start", "Out of memory", "Memory cgroup out of memory", "oom-kill",
+              "EXT4-fs error", "I/O error"]
 # process names allowed to listen on anything but loopback
 LISTENERS = {"sshd", "avahi-daemon"}
 MAX_BOOT_TIME = 5  # seconds from kernel start to magic
@@ -47,6 +48,14 @@ def is_active(unit):
 def read(path):
   with open(path) as f:
     return f.read().strip("\0\n ")
+
+def read_log():
+  log = ""
+  for path in (LOG + ".1", LOG):
+    if os.path.exists(path):
+      with open(path, errors="replace") as f:
+        log += f.read()
+  return log
 
 def refresh_rate(n=60):
   """The panel's vblanks per second, whoever's drawing."""
@@ -102,10 +111,19 @@ class TestAgnos(unittest.TestCase):
   def test_system_running(self):
     self.assertEqual(run("systemctl", "is-system-running"), "running")
 
-  def test_no_journal_errors(self):
-    journal = run("journalctl", "-b", "--no-pager", "-o", "cat")
-    for s in JOURNAL_ERRORS:
-      self.assertNotIn(s, journal)
+  def test_no_log_errors(self):
+    log = read_log()
+    for s in LOG_ERRORS:
+      self.assertNotIn(s, log)
+
+  def test_log(self):
+    # a service, and the kernel from before anything could log
+    log = read_log()
+    self.assertRegex(log, r"(?m)^\S+ \d magic\S*: ")
+    self.assertRegex(log, r"(?m)^\S+ \d kernel: .*Linux version ")
+    line = f"test_agnos {time.monotonic()}"
+    subprocess.run(["logger", "-p", "user.warning", "-t", "test_agnos", line], check=True)
+    self.assertTrue(wait_for(lambda: f" 4 test_agnos: {line}\n" in read_log()))
 
   def test_no_kernel_crashes(self):
     dmesg = run("sudo", "dmesg")
@@ -201,11 +219,11 @@ class TestAgnos(unittest.TestCase):
     self.assertAlmostEqual(refresh_rate(), 60, delta=1)
 
   def test_screen_calibration(self):
-    journal = run("journalctl", "-b", "-u", "magic", "-o", "cat")
+    log = read_log()
     if "mici" in read("/sys/firmware/devicetree/base/model"):
-      self.assertTrue("Successfully setup screen calibration" in journal, "magic didn't set the gamma curves")
+      self.assertTrue("Successfully setup screen calibration" in log, "magic didn't set the gamma curves")
     else:
-      self.assertTrue("Successfully setup color correction" in journal, "magic didn't set the color correction")
+      self.assertTrue("Successfully setup color correction" in log, "magic didn't set the color correction")
 
   def test_python_packages_import(self):
     mods = set()

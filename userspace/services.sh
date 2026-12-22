@@ -34,6 +34,8 @@ systemctl disable fstrim.timer
 systemctl disable motd-news.service
 systemctl disable motd-news.timer
 systemctl disable systemd-pstore.service
+# comes with rsyslog, and copies the kernel's messages out of the journal
+systemctl disable dmesg.service
 # boot.sh does what these do
 systemctl disable apport.service
 systemctl mask systemd-sysctl.service
