@@ -17,6 +17,25 @@ RUN apt-get update && apt-get install -yq --no-install-recommends \
 COPY ./userspace/build_adbd.sh ./userspace/adbd-linux.patch /tmp/agnos/
 RUN /tmp/agnos/build_adbd.sh
 
+FROM agnos-compiler AS agnos-compiler-msm
+RUN apt-get update && apt-get install -yq --no-install-recommends \
+    ca-certificates git meson ninja-build pkg-config libudev-dev libzstd-dev
+COPY ./userspace/build_msm_daemons.sh /tmp/agnos/
+RUN /tmp/agnos/build_msm_daemons.sh
+
+# Firmware packages are architecture independent, so assemble them natively.
+FROM --platform=$BUILDPLATFORM ubuntu:24.04 AS agnos-firmware
+RUN apt-get update && apt-get install -yq --no-install-recommends ca-certificates curl python3 zstd
+COPY ./userspace/build_firmware.sh /tmp/agnos/
+COPY ./userspace/firmware/ /tmp/agnos/
+RUN /tmp/agnos/build_firmware.sh
+
+FROM agnos-compiler AS agnos-compiler-raylib
+RUN apt-get update && apt-get install -yq --no-install-recommends \
+    ca-certificates ccache git python3-dev python3-venv pkg-config libdrm-dev
+COPY ./userspace/build_raylib.sh ./userspace/raylib.patch /tmp/agnos/
+RUN /tmp/agnos/build_raylib.sh
+
 # ################## #
 # ###### Base ###### #
 # ################## #
@@ -49,6 +68,8 @@ FROM agnos-base AS agnos
 
 COPY --from=agnos-compiler-adbd /tmp/agnos/adbd /usr/comma/adbd
 COPY --from=agnos-compiler-adbd /tmp/adbd-build/packages/modules/adb/NOTICE /usr/share/doc/adbd/NOTICE
+COPY --from=agnos-compiler-msm /tmp/agnos/msm-daemons/ /
+COPY --from=agnos-firmware /tmp/agnos/firmware/ /
 
 # modem.service runs the packaged modem.py (AT + IPv4 PPP).
 # NetworkManager still requires libmm-glib0 for Wi-Fi/Ethernet operation.
@@ -99,15 +120,23 @@ RUN tic -x -o /usr/share/terminfo /usr/share/terminfo/ghostty.terminfo && \
 RUN tar -xJf /usr/comma/agnos-apps.tar.xz -C /usr/comma && \
     rm /usr/comma/agnos-apps.tar.xz && \
     for app in setup reset updater; do ln -sfn agnos-apps/$app /usr/comma/$app; done
+# The venv's and the apps' raylib draw through the downstream kernel's display; give both the mainline
+# COMMA backend, see build_raylib.sh
+COPY --from=agnos-compiler-raylib /tmp/agnos/raylib/ /tmp/agnos/raylib/
+RUN site=$XDG_DATA_HOME/venv/lib/python3.12/site-packages && \
+    cp /tmp/agnos/raylib/_raylib_cffi_comma.abi3.so $site/raylib/ && \
+    cp /tmp/agnos/raylib/_raylib_comma.abi3.so $site/raylib_nb/ && \
+    cp /tmp/agnos/raylib/_raylib_comma.abi3.so /usr/comma/agnos-apps/raylib_nb/_raylib_comma.so && \
+    cp -r /tmp/agnos/raylib/doc /usr/share/doc/comma-deps-raylib && \
+    rm -r /tmp/agnos/raylib
 COPY ./userspace/root/home/$USERNAME/.config/ /root/.config
 
 RUN chown -R $USERNAME: /home/$USERNAME
 RUN touch -r /lib/systemd/systemd /etc/fstab
 
 COPY ./output/linux-headers/include/ /usr/include/
+COPY ./output/kernel-modules/lib/modules/ /usr/lib/modules/
 
-COPY ./userspace/qcom_wifi.c /tmp/agnos/
-RUN clang -O2 -Wall -Wextra -Werror -o /usr/comma/qcom_wifi /tmp/agnos/qcom_wifi.c && rm /tmp/agnos/qcom_wifi.c
 COPY ./userspace/screen.c /tmp/agnos/
 RUN clang -O2 -Wall -Wextra -Werror -o /usr/comma/screen /tmp/agnos/screen.c && chmod u+s /usr/comma/screen && rm /tmp/agnos/screen.c
 
@@ -124,7 +153,7 @@ RUN /tmp/agnos/services.sh
 RUN echo "precedence ::ffff:0:0/96 100" >> /etc/gai.conf
 
 # Block incoming cellular traffic, including modem.py's PPP interface.
-# The SDM845 kernel supports xtables, not Ubuntu's default nftables backend.
+# Keep the firewall backend used by modem.py.
 RUN update-alternatives --set iptables /usr/sbin/iptables-legacy && \
     update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy
 
