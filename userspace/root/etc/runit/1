@@ -16,7 +16,7 @@ epoch=/usr/lib/clock-epoch
 echo on > /proc/sys/kernel/printk_devkmsg
 # The timeout is only a backstop, boot.sh gives up first and reports what failed.
 # Not a pipe: this would wait for a stuck job to close it.
-timeout -k 1 130 /usr/comma/boot.sh > >(while read -r line; do echo "$line"; echo "boot.sh: $line" > /dev/kmsg; done) 2>&1 &
+timeout -k 1 130 /usr/comma/boot.sh > >(while IFS= read -r line; do echo "$line"; echo "boot.sh: $line" > /dev/kmsg; done) 2>&1 &
 boot=$!
 
 mkdir /dev/pts /dev/shm /run/lock /run/sv
