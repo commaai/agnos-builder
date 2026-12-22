@@ -81,6 +81,7 @@ rm /etc/sysctl.d/10-bufferbloat.conf  # this kernel doesn't have fq_codel, and s
 echo "net.ipv4.conf.all.rp_filter = 2" >> /etc/sysctl.d/99-comma.conf
 echo "vm.dirty_expire_centisecs = 200" >> /etc/sysctl.d/99-comma.conf
 echo "kernel.sched_boost = 1" >> /etc/sysctl.d/99-comma.conf
+echo "kernel.pid_max = 4194304" >> /etc/sysctl.d/99-comma.conf
 echo "net.unix.max_dgram_qlen = 512" >> /etc/sysctl.d/99-comma.conf
 # native crashes go to apport, for openpilot's tombstoned. its own way to set this takes a slow Python start
 echo "kernel.core_pattern = |/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -F%F -- %E" >> /etc/sysctl.d/99-comma.conf

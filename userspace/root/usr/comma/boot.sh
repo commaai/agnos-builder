@@ -161,7 +161,7 @@ function mount_var {
   ln -s ../run /var/run
   mkdir -m 1777 /run/lock
   ln -s ../run/lock /var/lock
-  mkdir -p /var/{cache,lib/dpkg,spool/cron/atjobs}
+  mkdir -p /var/{cache,lib/{dpkg,apport/coredump},spool/cron/atjobs}
   touch /var/lib/dpkg/{lock-frontend,status}
   mkdir -m 1777 /var/tmp
   mkdir -m 3777 /var/crash

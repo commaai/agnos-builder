@@ -177,6 +177,7 @@ RUN --mount=type=bind,from=agnos,target=/rootfs,rw \
     ln -sf /proc/sys/kernel/hostname etc/hostname && \
     printf "127.0.0.1    localhost.localdomain localhost\n127.0.0.1    comma\n" > etc/hosts && \
     ln -sf /run/networkd/resolv.conf etc/resolv.conf && \
+    ln -sf ../proc/self/mounts etc/mtab && \
     setcap cap_net_raw+ep bin/ping && \
     printf "%s\n%s\n" "$GIT_HASH" "$BUILD_DATETIME" > BUILD && \
     mkdir /out && \
