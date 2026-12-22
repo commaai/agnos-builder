@@ -666,10 +666,6 @@ class Modem:
     self.running = False
     self._ppp.kill()
     self._ppp.cleanup_routes()
-    try:
-      os.remove(STATE_PATH)
-    except FileNotFoundError:
-      pass
 
 
 def main():

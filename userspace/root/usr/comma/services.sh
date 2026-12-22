@@ -156,6 +156,9 @@ function before_ssh {
 function before_lte { /usr/comma/lte/lte.sh start; }
 function after_lte { timeout 5 /usr/comma/lte/lte.sh stop; }
 
+# also if it was killed
+function after_modem { rm -f /dev/shm/modem /dev/shm/modem.dns; }
+
 # done once the clock is right, anything else is a crash
 function after_timesync { [ "$CODE" != 0 ] || sv down timesync; }
 
