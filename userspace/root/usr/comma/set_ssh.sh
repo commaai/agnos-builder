@@ -1,7 +1,7 @@
 #!/bin/bash
+# set_ssh.sh <0|1>
 
-SSH_PARAM="/data/params/d/SshEnabled"
-if [ -f "$SSH_PARAM" ] && [ "$(< $SSH_PARAM)" == "1" ]; then
+if [ "$1" == "1" ]; then
   echo "Enabling SSH"
   systemctl start ssh
 else
