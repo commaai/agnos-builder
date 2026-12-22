@@ -40,6 +40,7 @@ apt-get install --no-install-recommends -yq \
     ppp \
     psmisc \
     rsync \
+    rsyslog \
     strace \
     systemd \
     systemd-resolved \
