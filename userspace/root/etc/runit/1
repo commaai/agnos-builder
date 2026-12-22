@@ -63,6 +63,8 @@ chmod 664 /dev/cpusets/cgroup.procs &&
 # Services inherit this from PID 1. This script and boot.sh stay out of it, the app waits for them.
 echo 1 > "$BACKGROUND/cgroup.procs"
 ionice -c idle -p 1
+# for the services too, and PAM gives ssh and sudo sessions the limits PID 1 has
+prlimit -p 1 --nofile=1024:524288 --memlock=8388608:8388608
 
 # Cover both existing IRQs and ones requested later. Openpilot moves its own.
 echo 3 > /proc/irq/default_smp_affinity

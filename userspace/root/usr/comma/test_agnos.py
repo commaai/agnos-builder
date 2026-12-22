@@ -143,6 +143,7 @@ class TestAgnos(unittest.TestCase):
     self.assertEqual(read(f"{background}/memory.max"), str(512 * 1024**2))
     self.assertEqual(read(f"{background}/pids.max"), "512")
     self.assertEqual(read(f"{background}/chrony/memory.max"), str(128 * 1024**2))
+    self.assertEqual(run("sudo", "bash", "-c", "ulimit -Hn"), "524288")
     for path in ("/dev/pts", "/dev/shm", "/sys/kernel/debug", "/sys/fs/pstore"):
       self.assertTrue(os.path.ismount(path), path)
 

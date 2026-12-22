@@ -4,10 +4,9 @@
 mkdir -p /run/sv || { mount -n -t tmpfs tmpfs /run; mkdir /run/sv; }
 
 echo -1000 > /proc/self/oom_score_adj  # /usr/comma/service.sh puts it back for the services
-ulimit -Hn 524288
-ulimit -l 8192
-# without what the kernel puts in the environment
-env -i LANG=en_US.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin runsvdir -P /etc/service < /dev/null
+# without what the kernel puts in the environment. service.sh sets the user's for the ones that aren't root
+env -i LANG=en_US.UTF-8 HOME=/root USER=root LOGNAME=root SHELL=/bin/bash \
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin runsvdir -P /etc/service < /dev/null
 
-# It only gets here if something killed runsvdir. Every service still has its own runsv, but when this exits, runit powers off
+# It only gets here if something killed runsvdir. Every service still has its own runsv, but when this exits, runit reboots
 exec sleep infinity

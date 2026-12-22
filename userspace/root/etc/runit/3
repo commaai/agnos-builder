@@ -15,11 +15,13 @@ done
 kill -TERM -1
 sleep 0.5
 kill -KILL -1
-# They're busy until the last process is gone. Read-only is as good, if something is stuck in the kernel with a file open
+# They're busy until the last process is gone. -R: openpilot's updater has an overlay in /data
 for fs in /data /cache; do
   for _ in {1..20}; do
     mountpoint -q $fs || break
-    umount -r $fs && break
+    umount -R $fs && break
     sleep 0.1
   done
+  # as good, if something is stuck in the kernel with a file open
+  mountpoint -q $fs && mount -o remount,ro $fs
 done

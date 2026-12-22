@@ -59,5 +59,6 @@ if [ "$1" == "1" ]; then
 else
   echo "Disabling ADB"
 
-  sv down adbd && stop
+  # waits for it, adbd binds the gadget as long as it runs
+  sv stop adbd && stop
 fi
