@@ -86,28 +86,31 @@ def perform_controlled_shutdown():
   prev_screen_power = get_screen_power()
   set_screen_power(False)
 
-  update_param("PREP", v_initial, i_initial, None, None)
+  try:
+    update_param("PREP", v_initial, i_initial, None, None)
 
-  # Wait 100ms before checking voltage level again
-  t = time.monotonic()
-  while time.monotonic() - t < 0.1:
-    time.sleep(0.01)
+    # Wait 100ms before checking voltage level again
+    t = time.monotonic()
+    while time.monotonic() - t < 0.1:
+      time.sleep(0.01)
 
-  v_now = read_voltage_mV()
-  i_now = read_current_mA()
-  if v_now > ALERT_VOLTAGE_THRESHOLD_mV:
-    printk("Voltage restored. Not shutting down!")
-    update_param("ABORT", v_initial, i_initial, v_now, i_now)
+    v_now = read_voltage_mV()
+    i_now = read_current_mA()
+    if v_now > ALERT_VOLTAGE_THRESHOLD_mV:
+      printk("Voltage restored. Not shutting down!")
+      update_param("ABORT", v_initial, i_initial, v_now, i_now)
+      return
+
+    update_param("SHUTDOWN", v_initial, i_initial, v_now, i_now)
+
+    set_screen_power(False)
+
+    printk("Halt")
+    os.sync()
+    ctypes.CDLL(None).reboot(0xCDEF0123)  # RB_HALT_SYSTEM
+  finally:
+    # still running
     set_screen_power(prev_screen_power)
-    return
-
-  update_param("SHUTDOWN", v_initial, i_initial, v_now, i_now)
-
-  set_screen_power(False)
-
-  printk("Halt")
-  os.sync()
-  ctypes.CDLL(None).reboot(0xCDEF0123)  # RB_HALT_SYSTEM
 
 if __name__ == '__main__':
   init_alert_pin()
