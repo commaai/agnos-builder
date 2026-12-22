@@ -22,6 +22,7 @@ apt-get install --no-install-recommends -yq \
     dnsmasq-base \
     gdb \
     git \
+    iproute2 \
     iptables \
     iputils-ping \
     jq \
@@ -33,7 +34,7 @@ apt-get install --no-install-recommends -yq \
     locales \
     lsof \
     make \
-    network-manager \
+    netplan-generator \
     openssh-client \
     openssh-server \
     openssl \
@@ -44,6 +45,7 @@ apt-get install --no-install-recommends -yq \
     strace \
     systemd \
     systemd-resolved \
+    systemd-sysv \
     tmux \
     usbutils \
     vim \
@@ -54,6 +56,7 @@ useradd -G sudo -m -s /bin/bash "$USERNAME"
 echo "$USERNAME:$PASSWD" | chpasswd
 groupadd gpio
 groupadd gpu
+groupadd input
 usermod -aG root,video,gpio,adm,gpu,audio,disk,dialout,systemd-journal,netdev "$USERNAME"
 echo "$USERNAME ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
 
