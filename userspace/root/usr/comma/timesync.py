@@ -54,7 +54,7 @@ def sync(timeout):
       # it wraps in 2036. half of the time on the network was the way back
       now = (transmit - (NTP_EPOCH << 32)) % 2**64 / 2**32 + (round_trip - held) / 2
       offset = now - time.time()
-      time.clock_settime(time.CLOCK_REALTIME, time.time() + offset)
+      time.clock_settime(time.CLOCK_REALTIME, now)
       print(f"moved the clock by {offset:.3f} s", flush=True)
       return True
   return False
