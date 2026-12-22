@@ -43,7 +43,7 @@ def wait_for(f, timeout=10):
   return f()
 
 def is_active(unit):
-  return run("systemctl", "is-active", unit) == "active"
+  return run("sudo", "systemctl", "is-active", unit) == "active"
 
 def read(path):
   with open(path) as f:
@@ -106,10 +106,10 @@ class ParamToggle:
 
 class TestAgnos(unittest.TestCase):
   def test_no_failed_units(self):
-    self.assertEqual(run("systemctl", "list-units", "--failed", "--plain", "--no-legend"), "")
+    self.assertEqual(run("sudo", "systemctl", "list-units", "--failed", "--plain", "--no-legend"), "")
 
   def test_system_running(self):
-    self.assertEqual(run("systemctl", "is-system-running"), "running")
+    self.assertEqual(run("sudo", "systemctl", "is-system-running"), "running")
 
   def test_no_log_errors(self):
     log = read_log()
@@ -131,7 +131,7 @@ class TestAgnos(unittest.TestCase):
       self.assertNotIn(s, dmesg)
 
   def test_boot_time(self):
-    t = int(run("systemctl", "show", "-P", "ActiveEnterTimestampMonotonic", "magic.service")) / 1e6
+    t = int(run("sudo", "systemctl", "show", "-P", "ActiveEnterTimestampMonotonic", "magic.service")) / 1e6
     self.assertGreater(t, 0)
     self.assertLess(t, MAX_BOOT_TIME)
 
@@ -156,7 +156,7 @@ class TestAgnos(unittest.TestCase):
       self.assertTrue(any(f'"{p}"' in line for p in LISTENERS), line)
 
   def test_no_unit_restarts(self):
-    for unit in run("systemctl", "show", "-p", "Id,NRestarts", "*.service").split("\n\n"):
+    for unit in run("sudo", "systemctl", "show", "-p", "Id,NRestarts", "*.service").split("\n\n"):
       self.assertIn("NRestarts=0", unit)
 
   def test_no_previous_panics(self):
@@ -203,7 +203,7 @@ class TestAgnos(unittest.TestCase):
       p.stdout.close()
 
   def test_magic_handoff(self):
-    pid = run("systemctl", "show", "-P", "MainPID", "magic.service")
+    pid = run("sudo", "systemctl", "show", "-P", "MainPID", "magic.service")
     for _ in range(5):
       with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(5)
@@ -213,7 +213,7 @@ class TestAgnos(unittest.TestCase):
         os.close(fds[0])
     self.assertTrue(is_active("magic"))
     # the same magic, so it hasn't lost the screen calibration
-    self.assertEqual(run("systemctl", "show", "-P", "MainPID", "magic.service"), pid)
+    self.assertEqual(run("sudo", "systemctl", "show", "-P", "MainPID", "magic.service"), pid)
     self.assertEqual(read("/sys/class/backlight/panel0-backlight/bl_power"), "0")
     self.assertGreater(int(read("/sys/class/backlight/panel0-backlight/brightness")), 0)
     self.assertAlmostEqual(refresh_rate(), 60, delta=1)

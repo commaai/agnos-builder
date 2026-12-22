@@ -122,7 +122,7 @@ function mount_var {
   mkdir /var/log
   mount -t tmpfs -o rw,nosuid,nodev,size=128M,mode=755 tmpfs /var/log
   # the rest of /var, enough for services and apt to be happy. systemd-tmpfiles-setup makes some of it too, but only
-  # after this is done, and clients like openpilot's D-Bus connection use /var/run paths right away
+  # after this is done
   ln -s ../run /var/run
   ln -s ../run/lock /var/lock
   mkdir -p /var/{cache,lib/dpkg,spool/cron/atjobs}

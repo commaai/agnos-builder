@@ -24,6 +24,7 @@ import time
 
 from contextlib import contextmanager
 from ipaddress import IPv4Address, AddressValueError
+from pathlib import Path
 
 from enum import Enum
 
@@ -39,6 +40,7 @@ logging.basicConfig(
 AT_PORT = "/dev/modem_at0"
 PPP_PORT = "/dev/modem_at1"
 STATE_PATH = "/dev/shm/modem"
+DNS_PATH = Path("/dev/shm/modem.dns")
 AT_LOCK = "/dev/shm/modem.lock"  # shared with LPA
 AT_INIT = [
   "ATE0",       # disable command echo
@@ -59,7 +61,7 @@ NETWORK_TYPE = {0: "gsm", 1: "gsm", 3: "gsm", 8: "gsm",
 DIAL_CID = 1
 
 PPPD_CMD = [
-  "sudo", "pppd", PPP_PORT, "460800", "noauth", "nodetach", "noipdefault", "usepeerdns",
+  "sudo", "pppd", PPP_PORT, "460800", "noauth", "nodetach", "noipdefault",
   "nodefaultroute", "connect",
   "/usr/sbin/chat -v ABORT 'NO CARRIER' ABORT 'NO DIALTONE' ABORT 'BUSY' " +
   f"ABORT 'NO ANSWER' ABORT 'ERROR' TIMEOUT 5 '' AT OK ATD*99***{DIAL_CID}# CONNECT ''",
@@ -210,19 +212,11 @@ class PPPSession:
     self._peer = peer
     return True
 
-  def maybe_install_dns(self, dns_servers: list[str]) -> bool:
-    """Register DNS servers with systemd-resolved; kill the session on failure to force a retry."""
-    if not dns_servers:
-      return False
-    for cmd in (["sudo", "resolvectl", "dns", "ppp0", *dns_servers],
-                ["sudo", "resolvectl", "default-route", "ppp0", "yes"]):
-      r = subprocess.run(cmd, capture_output=True, text=True)
-      if r.returncode != 0:
-        logging.warning(f"resolvectl failed ({' '.join(cmd[1:])}): {r.stderr.strip()}")
-        self.kill()
-        return False
-    logging.info(f"resolvectl: ppp0 DNS = {dns_servers}")
-    return True
+  def install_dns(self, dns_servers: list[str]) -> None:
+    """networkd.py uses them while there's no Wi-Fi or Ethernet"""
+    if dns_servers:
+      DNS_PATH.write_text("\n".join(dns_servers))
+      logging.info(f"ppp0 DNS = {dns_servers}")
 
   @staticmethod
   def cleanup_routes():
@@ -231,7 +225,7 @@ class PPPSession:
     # rules don't have a flush; delete until none remain
     while subprocess.run(["sudo", "ip", "rule", "del", "table", "1000"], capture_output=True).returncode == 0:
       pass
-    subprocess.run(["sudo", "resolvectl", "revert", "ppp0"], capture_output=True)
+    DNS_PATH.unlink(missing_ok=True)
 
 
 class Modem:
@@ -591,7 +585,7 @@ class Modem:
           break
       if ip:
         if self._ppp.maybe_install_routes(ip, peer):
-          self._ppp.maybe_install_dns(self._read_cellular_dns())
+          self._ppp.install_dns(self._read_cellular_dns())
         return {"ip_address": ip, "connected": True}
       if self.S["connected"]:
         return {"connected": False, "ip_address": ""}

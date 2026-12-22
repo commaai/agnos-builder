@@ -16,8 +16,11 @@ apt-get update && apt-get install -y --no-install-recommends \
   tree \
   wavemon \
   avahi-daemon \
-  adb \
-  avahi-utils
+  adb
+
+# nothing uses D-Bus. avahi.sh announces ssh with a file
+sed -i "s/^#enable-dbus=yes/enable-dbus=no/" /etc/avahi/avahi-daemon.conf
+grep -qx enable-dbus=no /etc/avahi/avahi-daemon.conf
 
 # Install the full upstream terminfo database, including modern terminals.
 # Pin the snapshot so image builds remain reproducible.

@@ -17,7 +17,6 @@ systemctl enable power_drop_monitor.service
 systemctl enable brightnessd.service
 systemctl enable param_watcher.service
 systemctl enable avahi-daemon
-systemctl enable avahi-ssh-publish.service
 
 # Disable SSH by default, param_watcher.sh starts it
 systemctl disable ssh ssh.socket
@@ -50,8 +49,8 @@ systemctl disable dpkg-db-backup.timer
 
 # unused, and mounting them all at once can trip systemd's mount rate limit, holding up everything else for up to 1s
 systemctl mask sys-fs-fuse-connections.mount sys-kernel-tracing.mount sys-kernel-config.mount
-# nothing uses this
-systemctl mask systemd-hostnamed.service
+# nothing uses these
+systemctl mask systemd-hostnamed.service dbus.service dbus.socket
 
 # Promote SSH sessions, leaving the listening daemon in the background.
 echo "session optional pam_exec.so /usr/comma/run_in_app_group.sh" >> /etc/pam.d/sshd
