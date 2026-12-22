@@ -1,0 +1,12 @@
+[Unit]
+Description=Set the clock from NTP servers
+
+[Service]
+ExecStart=/usr/bin/python3 -IS /usr/comma/timesync.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+# openpilot's setup restarts it by this name when TLS fails
+Alias=systemd-timesyncd.service
