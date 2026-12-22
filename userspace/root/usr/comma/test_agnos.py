@@ -264,7 +264,7 @@ class TestAgnos(unittest.TestCase):
     self.assertAlmostEqual(refresh_rate(), 60, delta=1)
 
   def test_screen_calibration(self):
-    log = read(LOG)
+    log = read_log()
     if "mici" in read("/sys/firmware/devicetree/base/model"):
       self.assertTrue("Successfully setup screen calibration" in log, "magic didn't set the gamma curves")
     else:
