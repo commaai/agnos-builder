@@ -1,6 +1,6 @@
 #!/bin/bash
 # Bring up the Wi-Fi stack. The Wi-Fi firmware runs on the modem subsystem,
-# so this boots the modem and runs the daemons it needs.
+# so this boots the modem and runs qcom_wifi, which gives it what it needs.
 #
 # Each step runs in its own background job, so a subsystem that hangs
 # while booting doesn't block the others.
@@ -14,30 +14,20 @@ boot() {
   ) &
 }
 
-# Restart a daemon if it exits, logging under its own name
-daemon() {
-  while true; do
-    systemd-cat -t "$(basename "$1")" "$@"
-    sleep 1
-  done &
-}
-
-# IPC router security rules. The daemons below are the only IPC router
-# clients, and they block until this has run.
-/usr/bin/irsc_util
-
 boot ipa /dev/ipa
 boot wlan /sys/kernel/boot_wlan/boot_wlan
 
 # modem
 (
-  # the modem reads its EFS partitions through rmt_storage and /system/rfs through tftp_server
+  # qcom_wifi opens these for the modem
   echo "modem: waiting for EFS partitions"
   for p in modemst1 modemst2 fsc fsg; do
     until [ -e /dev/block/bootdevice/by-name/$p ]; do sleep 0.1; done
   done
-  daemon /usr/sbin/rmt_storage
-  daemon /usr/sbin/tftp_server
+  while true; do
+    systemd-cat -t qcom_wifi /usr/comma/qcom_wifi
+    sleep 1
+  done &
 
   # Opening /dev/subsys_modem boots the modem, and the kernel shuts it down
   # when the last reference is released, so hold it open for good.
@@ -51,8 +41,6 @@ boot wlan /sys/kernel/boot_wlan/boot_wlan
     echo "modem: booted"
     exec sleep infinity
   ) &
-  daemon /usr/bin/pdmappersvc
-  daemon /usr/sbin/cnss_daemon -n
   wait
 ) &
 

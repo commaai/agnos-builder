@@ -94,11 +94,8 @@ function mount_data {
   # first, so comma.sh can still clean up /data if something below fails
   chown comma: /data
   rm -rf /data/tmp
-  # the rootfs symlinks /etc paths to these, and /data/persist is served to the modem and DSPs
-  # through /system/rfs
-  mkdir -p /data/etc/netplan /data/etc/NetworkManager/system-connections /data/ssh /data/tmp \
-    /data/persist/hlos_rfs/shared /data/persist/rfs/shared \
-    /data/persist/rfs/msm/adsp /data/persist/rfs/msm/mpss
+  # the rootfs symlinks /etc paths to these
+  mkdir -p /data/etc/netplan /data/etc/NetworkManager/system-connections /data/ssh /data/tmp
   touch /data/etc/timezone /data/etc/localtime
   chown comma: /data/ssh /data/tmp
 }
@@ -234,7 +231,7 @@ function setup_devices {
   local ret=0
   trap 'ret=1' ERR
 
-  # rmt_storage reads the EFS partitions by name. the others are for the updater, reset and hardware.h
+  # qcom_wifi reads the EFS partitions by name. the others are for the updater, reset and hardware.h
   local efs=(modemst1 modemst2 fsc fsg)
   local parts=("${efs[@]}" persist ssd userdata {abl,aop,boot,devcfg,system,xbl,xbl_config}_{a,b})
   local pattern
