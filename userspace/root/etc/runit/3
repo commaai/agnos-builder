@@ -2,7 +2,7 @@
 # Shutdown. runit reboots or powers off when this is done
 PATH=/usr/sbin:/usr/bin
 sv -w 7 force-stop /etc/service/*
-# it doesn't wait for the ones it had to kill, or for their finish scripts. lte's takes up to 8 s
+# it doesn't wait for the ones it had to kill, or for their finish. lte's takes up to 8 s
 for _ in {1..90}; do
   sv status /etc/service/* | grep -qE '^(run|finish):' || break
   sleep 0.1
@@ -11,13 +11,7 @@ done
 kill -TERM -1
 sleep 0.5
 kill -KILL -1
-# They're busy until the last process is gone. -R: openpilot's updater has an overlay in /data
-for fs in /data /cache; do
-  for _ in {1..20}; do
-    mountpoint -q $fs || break
-    umount -R $fs && break
-    sleep 0.1
-  done
-  # as good, if something is stuck in the kernel with a file open
-  ! mountpoint -q $fs || mount -o remount,ro $fs
-done
+# makes every filesystem read-only, also with a file still open or something mounted in it
+sync
+echo u > /proc/sysrq-trigger
+sleep 0.5
