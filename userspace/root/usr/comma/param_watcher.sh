@@ -11,6 +11,8 @@ function watch {
     # also if it's on and the service isn't
     state=
     [ -e "/run/sv/$2/stat" ] && read -r state < "/run/sv/$2/stat"
+    # nothing to do if only this was restarted, and set_adb.sh would unplug USB
+    [ "$last$value$state" = unset1run ] && last=1
     if [ "$value" != "$last" ] || [ "$value$state" = 1down ]; then
       "$3" "$value" && last=$value
     fi

@@ -71,7 +71,8 @@ done
 
 # reboot and poweroff talk to runit through these
 install -m 0 /dev/null /run/runit.stopit
-install -m 0 /dev/null /run/runit.reboot
+# reboot, not power off, if /etc/runit/2 ever ends by itself
+install -m 100 /dev/null /run/runit.reboot
 
 wait $boot
 # timeout made a process group. A job that's still in it mustn't touch anything once the services run
