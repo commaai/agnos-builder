@@ -1,5 +1,5 @@
 #!/bin/sh
-# uevent-helper.service points the kernel at this, it runs for every uevent so keep it cheap
+# services.sh points the kernel at this, it runs for every uevent so keep it cheap
 # new nodes are root only. boot.sh sets up the rest once, these are the ones that can come and go after it:
 # USB and input devices, the modem's ports when it resets, and GPIOs exported later
 [ "$ACTION" = add ] || exit 0

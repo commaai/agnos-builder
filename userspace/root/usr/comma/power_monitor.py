@@ -74,7 +74,7 @@ if __name__ == "__main__":
     dt = timedelta(seconds=time.monotonic() - max(timestamps.values()))
     if dt > THRESHOLD:
       write_param()
-      os.system("sudo poweroff")
+      os.system("poweroff")
 
     print((THRESHOLD - dt), "until shutdown", f"/ {timestamps=}")
     time.sleep(60)

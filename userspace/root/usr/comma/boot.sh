@@ -13,7 +13,7 @@
 #   subsystem boot does not hang the whole process or impact the rest of the system
 # ******************************************************************************************
 
-# boot.service's systemd timeout has to stay above this
+# the timeout in /etc/runit/1 has to stay above this
 INIT_TIMEOUT=120
 PARTITION_TIMEOUT=5
 # above PARTITION_TIMEOUT, a mount still has to find its partition and maybe format it
@@ -22,7 +22,21 @@ SOUND_TIMEOUT=20
 # a DSP comes up in ~0.2s
 SUBSYS_TIMEOUT=10
 
+RET=0
 PIDS=()
+
+# what the jobs need. run_init itself needs /dev/fd
+trap 'RET=1' ERR
+mount -t proc proc /proc
+ln -s /proc/self/fd /dev/fd
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+mount -t tmpfs -o nosuid,nodev,mode=755,size=20% tmpfs /run
+# the log goes through the kernel's, which drops messages from userspace that come too fast
+echo on > /proc/sys/kernel/printk_devkmsg
+# The clock starts in 1970. openpilot knows that a date this old isn't right yet, timesync.py sets the real one.
+# Before the jobs, they time out by the clock
+date -s 2024-01-01 > /dev/null
+trap - ERR
 
 # run_init <function>
 # runs the function in the background, reporting how it went. it stops at its first failure,
@@ -47,7 +61,7 @@ function run_init {
 }
 
 # part_dev <partition>
-# prints the partition's device. it's found through sysfs so this doesn't wait for udev's links
+# prints the partition's device, found through sysfs: setup_devices makes the links at the same time as this
 function part_dev {
   local uevent start=$SECONDS
   until uevent=$(grep -lx "PARTNAME=$1" /sys/class/block/sd*/uevent 2>/dev/null); do
@@ -59,8 +73,6 @@ function part_dev {
 }
 
 # mount_part <partition> <mount point> [mount options]
-# partitions are mounted here, not in fstab: a mount from fstab waits for its device unit,
-# and systemd only gets those from udev
 function mount_part {
   local dev
   dev=$(part_dev "$1")
@@ -74,6 +86,25 @@ function wait_mount {
     (( SECONDS - start < MOUNT_TIMEOUT )) || { echo "$1 not mounted"; return 1; }
     sleep 0.01
   done
+}
+
+function mount_dev {
+  mkdir /dev/pts /dev/shm
+  mount -t devpts -o nosuid,noexec,gid=5,mode=620,ptmxmode=666 devpts /dev/pts
+  # openpilot's queues are here and its sockets in /tmp. at ~1 kB of memory per file,
+  # something leaking files hits its memory limit before it takes the last inode
+  mount -t tmpfs -o nosuid,nodev,mode=1777,nr_inodes=1M tmpfs /dev/shm
+  ln -s /proc/self/fd/0 /dev/stdin
+  ln -s /proc/self/fd/1 /dev/stdout
+  ln -s /proc/self/fd/2 /dev/stderr
+}
+
+function mount_debugfs {
+  mount -t debugfs -o nosuid,nodev,noexec debugfs /sys/kernel/debug
+}
+
+function mount_pstore {
+  mount -t pstore -o nosuid,nodev,noexec pstore /sys/fs/pstore
 }
 
 # OTAs don't write these, so both slots use slot a's copy
@@ -111,27 +142,22 @@ function mount_cache {
 }
 
 function mount_tmp {
-  # openpilot's queues are in /dev/shm and its sockets in /tmp. at ~1 kB of memory per file,
-  # something leaking files hits its memory limit before it takes the last inode
   mount -t tmpfs -o rw,nosuid,nodev,size=150M,nr_inodes=1M,mode=1777 tmpfs /tmp
-  mount -o remount,nr_inodes=1M /dev/shm
 }
 
 function mount_var {
   mount -t tmpfs -o rw,nosuid,nodev,size=128M,mode=755 tmpfs /var
   mkdir /var/log
   mount -t tmpfs -o rw,nosuid,nodev,size=128M,mode=755 tmpfs /var/log
-  # the rest of /var, enough for services and apt to be happy. systemd-tmpfiles-setup makes some of it too, but only
-  # after this is done
+  # the rest of /var, enough for services and apt to be happy
   ln -s ../run /var/run
+  mkdir -m 1777 /run/lock
   ln -s ../run/lock /var/lock
   mkdir -p /var/{cache,lib/dpkg,spool/cron/atjobs}
   touch /var/lib/dpkg/{lock-frontend,status}
   mkdir -m 1777 /var/tmp
   mkdir -m 3777 /var/crash
   install -d -o comma -g comma -m 700 /var/tmp/xdg
-  # the first units with a mount namespace all try to create this, and systemd before v257 fails the ones that lose the race
-  mkdir -p /run/systemd/incoming
 }
 
 function mount_home {
@@ -226,6 +252,47 @@ function start_sound {
 function set_firmware_timeout {
   # nothing in userspace provides firmware, a request for a missing one would wait 60s
   echo 1 > /sys/class/firmware/timeout
+}
+
+function set_memory_limits {
+  # On 4.9, v2 can only do memory and process limits. services.sh puts each service in one of these.
+  mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 /sys/fs/cgroup
+  mkdir -p /sys/fs/cgroup/{app/sessions,background}
+  echo "+memory +pids" > /sys/fs/cgroup/cgroup.subtree_control
+  echo "+memory" > /sys/fs/cgroup/background/cgroup.subtree_control
+  echo 512M > /sys/fs/cgroup/background/memory.max
+  # a process exiting with thousands of threads stalls the whole SoC, ~8 ms per 1000. the
+  # background peaks under 100 tasks
+  echo 512 > /sys/fs/cgroup/background/pids.max
+}
+
+function set_cpu_limits {
+  # CPU policy needs a separate v1 hierarchy.
+  # The app uses its root: child cpusets lose CPUs permanently when openpilot hotplugs them.
+  local background=/dev/cpusets/background
+  mkdir /dev/cpusets
+  mount -t cgroup -o cpuset,cpu cpusets /dev/cpusets
+  mkdir "$background"
+  echo 0,1 > "$background/cpuset.cpus"
+  echo 0 > "$background/cpuset.mems"
+  # The root group's default is 1024.
+  echo 64 > "$background/cpu.shares"
+  # A zero RT budget makes the kernel refuse SCHED_FIFO.
+  echo 0 > "$background/cpu.rt_runtime_us"
+}
+
+function set_ulimits {
+  # for the services, and PAM gives ssh and sudo sessions the limits PID 1 has
+  prlimit -p 1 --nofile=1024:524288 --memlock=8388608:8388608
+}
+
+function set_irq_affinity {
+  # Cover both existing IRQs and ones requested later. Openpilot moves its own.
+  echo 3 > /proc/irq/default_smp_affinity
+  local irq
+  for irq in /proc/irq/*/smp_affinity; do
+    echo 3 2> /dev/null > "$irq" || true  # some can't be moved
+  done
 }
 
 function set_sysctls {
@@ -361,6 +428,9 @@ function setup_gpios {
   return $ret
 }
 
+run_init mount_dev
+run_init mount_debugfs
+run_init mount_pstore
 run_init mount_dsp
 run_init mount_firmware
 run_init mount_persist
@@ -374,13 +444,16 @@ run_init start_venus
 run_init start_cdsp
 run_init start_sound
 run_init set_firmware_timeout
+run_init set_memory_limits
+run_init set_cpu_limits
+run_init set_ulimits
+run_init set_irq_affinity
 run_init set_sysctls
 run_init setup_network
 run_init set_hostname
 run_init setup_devices
 run_init setup_gpios
 
-RET=0
 for pid in "${PIDS[@]}"; do
   wait "$pid" || RET=1
 done

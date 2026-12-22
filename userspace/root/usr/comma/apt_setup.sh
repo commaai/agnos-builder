@@ -1,7 +1,7 @@
 #!/bin/bash -e
 
-# Skip unless this is a booted systemd system.
-if [ ! -d /run/systemd/system ]; then
+# Skip unless this is a booted device.
+if [ ! -e /run/runit.stopit ]; then
   exit 0
 fi
 

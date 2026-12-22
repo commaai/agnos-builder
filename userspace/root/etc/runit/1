@@ -1,0 +1,26 @@
+#!/bin/bash
+# PID 1 is runit, and this is the first thing it runs: boot.sh, with a time limit and a log. /etc/runit/2 is
+# services.sh, and starts once this is done.
+
+# the serial console is this script's terminal, and a stray Ctrl-C there mustn't end it
+trap '' INT QUIT TSTP
+
+# The log daemon isn't up yet, but it picks up the kernel's log. The last lines can still be on their way when this
+# exits, which hangs up the console, so ignore that and write to the slow console last.
+# Not a pipeline: this would wait for a stuck job to close it. And >() needs /dev/fd, which boot.sh makes.
+coproc LOG { trap '' HUP; while IFS= read -r line; do echo "boot: $line" > /dev/kmsg; echo "$line" >&2; done; }
+exec 3>&"${LOG[1]}"  # a background command can't use the coproc's own
+# The timeout is only a backstop, boot.sh gives up first and reports what failed.
+timeout -k 1 130 /usr/comma/boot.sh >&3 2>&1 &
+boot=$!
+wait $boot
+# timeout made a process group. A job that's still in it mustn't touch anything once the services run
+kill -KILL -- -$boot 2> /dev/null
+
+# reboot and poweroff talk to runit through these
+install -m 0 /dev/null /run/runit.stopit
+# reboot, not power off, if /etc/runit/2 ever ends by itself
+install -m 100 /dev/null /run/runit.reboot
+
+# Services start even if some of it failed
+exit 0

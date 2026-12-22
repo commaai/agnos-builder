@@ -50,7 +50,7 @@ FROM agnos-base AS agnos
 COPY --from=agnos-compiler-adbd /tmp/agnos/adbd /usr/comma/adbd
 COPY --from=agnos-compiler-adbd /tmp/adbd-build/packages/modules/adb/NOTICE /usr/share/doc/adbd/NOTICE
 
-# modem.service runs the packaged modem.py (AT + IPv4 PPP).
+# services.sh runs the packaged modem.py (AT + IPv4 PPP).
 RUN apt-get update && \
     apt-get install -yq --no-install-recommends \
     python3 \
@@ -59,8 +59,7 @@ RUN apt-get update && \
     libc6 \
     libglib2.0-0t64 \
     libgudev-1.0-0 \
-    libsystemd0 && \
-    test ! -e /lib/systemd/system/ModemManager.service
+    libsystemd0
 
 ARG XDG_DATA_HOME="/usr/local"
 
@@ -98,7 +97,6 @@ RUN tar -xJf /usr/comma/agnos-apps.tar.xz -C /usr/comma && \
 COPY ./userspace/root/home/$USERNAME/.config/ /root/.config
 
 RUN chown -R $USERNAME: /home/$USERNAME
-RUN touch -r /lib/systemd/systemd /etc/fstab
 
 COPY ./output/linux-headers/include/ /usr/include/
 
@@ -112,9 +110,8 @@ RUN clang -O2 -o /home/$USERNAME/power_burn_max /tmp/agnos/power_burn_max.c \
     -lpthread && rm /tmp/agnos/power_burn_max.c \
     && chown $USERNAME: /home/$USERNAME/power_burn_max
 
-# Setup systemd services
-COPY ./userspace/services.sh /tmp/agnos
-RUN /tmp/agnos/services.sh
+# Promote SSH sessions, leaving the listening daemon in the background.
+RUN echo "session optional pam_exec.so /usr/comma/run_in_app_group.sh" >> /etc/pam.d/sshd
 
 # Prefer ipv4 over ipv6
 RUN echo "precedence ::ffff:0:0/96 100" >> /etc/gai.conf

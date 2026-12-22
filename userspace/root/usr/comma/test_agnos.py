@@ -5,6 +5,7 @@ import glob
 import importlib
 import importlib.metadata
 import os
+import re
 import shutil
 import socket
 import struct
@@ -19,8 +20,7 @@ LOG = "/var/log/messages"
 APPS = ("/usr/comma/setup", "/usr/comma/reset", "/usr/comma/updater")
 
 # signs of a crash, restart loop or broken filesystem
-LOG_ERRORS = ["segfault", "core dumped", "Traceback (most recent call last)", "Main process exited, code=",
-              "start request repeated too quickly", "Failed to start", "Out of memory", "Memory cgroup out of memory", "oom-kill",
+LOG_ERRORS = ["segfault", "core dumped", "Traceback (most recent call last)", "Out of memory", "Memory cgroup out of memory", "oom-kill",
               "EXT4-fs error", "I/O error"]
 # process names allowed to listen on anything but loopback
 LISTENERS = {"sshd", "avahi-daemon"}
@@ -42,8 +42,15 @@ def wait_for(f, timeout=10):
     time.sleep(0.1)
   return f()
 
-def is_active(unit):
-  return run("sudo", "systemctl", "is-active", unit) == "active"
+def service_pid(name):
+  """None if it isn't running."""
+  m = re.match(r"run: .*?: \(pid (\d+)\)", run("sudo", "sv", "status", name))
+  return int(m[1]) if m else None
+
+def service_started(name):
+  """Seconds after the kernel started."""
+  with open(f"/proc/{service_pid(name)}/stat") as f:
+    return int(f.read().rsplit(")", 1)[1].split()[19]) / os.sysconf("SC_CLK_TCK")
 
 def read(path):
   with open(path) as f:
@@ -80,7 +87,10 @@ class ParamToggle:
     self.service = service
 
   def __enter__(self):
-    self.was_active = is_active(self.service)
+    # the rack stops the watcher so it can always log in
+    if service_pid("param_watcher") is None:
+      raise unittest.SkipTest("nothing watches the params")
+    self.was_active = service_pid(self.service) is not None
     try:
       with open(self.path) as f:
         self.orig = f.read()
@@ -100,16 +110,68 @@ class ParamToggle:
       with open(self.path, "w") as f:
         f.write(self.orig)
     time.sleep(3)  # param_watcher.sh looks once a second
-    if is_active(self.service) != self.was_active:
-      subprocess.run(["sudo", "systemctl", "start" if self.was_active else "stop", self.service], check=True)
+    if (service_pid(self.service) is not None) != self.was_active:
+      subprocess.run(["sudo", "sv", "up" if self.was_active else "down", self.service], check=True)
 
 
 class TestAgnos(unittest.TestCase):
-  def test_no_failed_units(self):
-    self.assertEqual(run("sudo", "systemctl", "list-units", "--failed", "--plain", "--no-legend"), "")
+  def test_boot_jobs(self):
+    log = read_log()
+    for job in re.findall(r"^run_init (\w+)$", read("/usr/comma/boot.sh"), re.M):
+      with self.subTest(job=job):
+        self.assertTrue(re.search(rf" boot: \S*{job} done in", log))
 
-  def test_system_running(self):
-    self.assertEqual(run("sudo", "systemctl", "is-system-running"), "running")
+  def test_services_running(self):
+    # started by params, not on every device, stopped by the rack, and done once the clock is right
+    skip = {"ssh", "adbd", "power_drop_monitor", "param_watcher", "timesync"}
+    log = read_log()
+    for name in set(glob.glob("*", root_dir="/etc/service")) - skip:
+      with self.subTest(service=name):
+        self.assertIsNotNone(service_pid(name))
+        # comma is restarted by hand, and console after every login
+        if name not in ("comma", "console"):
+          self.assertNotIn(f" {name}: exited:", log)
+
+  def test_init(self):
+    self.assertEqual(run("sudo", "readlink", "/proc/1/exe"), "/usr/sbin/runit")
+    # installing a package does this, and it must not end anything
+    services = run("pgrep", "-o", "runsvdir")
+    subprocess.run(["sudo", "kill", "-ALRM", "1"], check=True)
+    time.sleep(1)
+    self.assertEqual(run("pgrep", "-o", "runsvdir"), services)
+    # a package can bring these back
+    for path in ("/usr/lib/systemd/systemd", "/usr/bin/udevadm", "/usr/lib/polkit-1/polkitd"):
+      self.assertFalse(os.path.exists(path), path)
+
+  def test_limits(self):
+    self.assertEqual(int(read("/proc/irq/default_smp_affinity"), 16), 3)
+    background = "/sys/fs/cgroup/background"
+    self.assertEqual(read(f"{background}/memory.max"), str(512 * 1024**2))
+    self.assertEqual(read(f"{background}/pids.max"), "512")
+    self.assertEqual(read(f"{background}/networkd/memory.max"), str(128 * 1024**2))
+    self.assertEqual(run("sudo", "bash", "-c", "ulimit -Hn"), "524288")
+    for path in ("/dev/pts", "/dev/shm", "/sys/kernel/debug", "/sys/fs/pstore"):
+      self.assertTrue(os.path.ismount(path), path)
+
+  def test_background(self):
+    # services.sh puts them there. everything else is the app's
+    app = {"adbd", "comma", "console", "magic"}
+    cpusets = "/dev/cpusets/background"
+    self.assertEqual(read(f"{cpusets}/cpuset.cpus"), "0-1")
+    self.assertEqual(read(f"{cpusets}/cpu.shares"), "64")
+    self.assertEqual(read(f"{cpusets}/cpu.rt_runtime_us"), "0")
+    background = set(read(f"{cpusets}/cgroup.procs").split())
+    for d in glob.glob("/etc/service/*") + glob.glob("/etc/service/*/log"):
+      name = d.removeprefix("/etc/service/")
+      pid = service_pid(name)
+      if pid is None:
+        continue
+      with self.subTest(service=name):
+        self.assertEqual(str(pid) in background, name not in app)
+        self.assertEqual(run("ionice", "-p", str(pid)) == "idle", name not in app)
+
+  def test_uevent_helper(self):
+    self.assertEqual(read("/sys/kernel/uevent_helper"), "/usr/comma/uevent_helper.sh")
 
   def test_no_log_errors(self):
     log = read_log()
@@ -131,11 +193,10 @@ class TestAgnos(unittest.TestCase):
       self.assertNotIn(s, dmesg)
 
   def test_boot_time(self):
-    t = int(run("sudo", "systemctl", "show", "-P", "ActiveEnterTimestampMonotonic", "magic.service")) / 1e6
-    self.assertGreater(t, 0)
-    self.assertLess(t, MAX_BOOT_TIME)
+    self.assertLess(service_started("magic"), MAX_BOOT_TIME)
 
   def test_sysctls(self):
+    self.assertEqual(read("/proc/sys/net/unix/max_dgram_qlen"), "512")
     self.assertEqual(read("/proc/sys/vm/dirty_expire_centisecs"), "200")
     self.assertTrue(read("/proc/sys/kernel/core_pattern").startswith("|/usr/share/apport/apport "))
 
@@ -154,10 +215,6 @@ class TestAgnos(unittest.TestCase):
       if local.startswith(("127.", "[::1]")):
         continue
       self.assertTrue(any(f'"{p}"' in line for p in LISTENERS), line)
-
-  def test_no_unit_restarts(self):
-    for unit in run("sudo", "systemctl", "show", "-p", "Id,NRestarts", "*.service").split("\n\n"):
-      self.assertIn("NRestarts=0", unit)
 
   def test_no_previous_panics(self):
     self.assertEqual([f for f in os.listdir("/sys/fs/pstore") if f.startswith("dmesg-")], [])
@@ -203,7 +260,8 @@ class TestAgnos(unittest.TestCase):
       p.stdout.close()
 
   def test_magic_handoff(self):
-    pid = run("sudo", "systemctl", "show", "-P", "MainPID", "magic.service")
+    pid = service_pid("magic")
+    self.assertIsNotNone(pid)
     for _ in range(5):
       with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(5)
@@ -211,9 +269,8 @@ class TestAgnos(unittest.TestCase):
         _, fds, _, _ = socket.recv_fds(s, 1, 1)
         self.assertEqual(len(fds), 1)
         os.close(fds[0])
-    self.assertTrue(is_active("magic"))
     # the same magic, so it hasn't lost the screen calibration
-    self.assertEqual(run("sudo", "systemctl", "show", "-P", "MainPID", "magic.service"), pid)
+    self.assertEqual(service_pid("magic"), pid)
     self.assertEqual(read("/sys/class/backlight/panel0-backlight/bl_power"), "0")
     self.assertGreater(int(read("/sys/class/backlight/panel0-backlight/brightness")), 0)
     self.assertAlmostEqual(refresh_rate(), 60, delta=1)
@@ -294,8 +351,8 @@ class TestAgnos(unittest.TestCase):
         return False
 
     with ParamToggle("AdbEnabled", "adbd") as p:
-      self.assertTrue(p.set(False, lambda: not is_active("adbd") and not gadget_bound()))
-      self.assertTrue(p.set(True, lambda: is_active("adbd") and gadget_bound()))
+      self.assertTrue(p.set(False, lambda: service_pid("adbd") is None and not gadget_bound()))
+      self.assertTrue(p.set(True, lambda: service_pid("adbd") is not None and gadget_bound()))
 
 
 if __name__ == "__main__":

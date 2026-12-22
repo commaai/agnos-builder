@@ -655,7 +655,7 @@ int main(int argc, char **argv) {
   }
   if (stdout_shots > 1) die("only one screenshot can go to stdout, give the others a PATH");
 
-  // it's setuid root, rather than going through sudo, which logs every call to the journal
+  // it's setuid root, rather than going through sudo, which logs every call
   if (geteuid() != 0) die("%s needs to be setuid root (chown root %s && chmod u+s %s)", self, self, self);
   // files it saves are written, and device nodes opened, as whoever ran it. root is only for reading
   // the framebuffer

@@ -25,7 +25,7 @@ boot wlan /sys/kernel/boot_wlan/boot_wlan
     until [ -e /dev/block/bootdevice/by-name/$p ]; do sleep 0.1; done
   done
   while true; do
-    systemd-cat -t qcom_wifi /usr/comma/qcom_wifi
+    /usr/comma/qcom_wifi |& logger -t qcom_wifi
     sleep 1
   done &
 
