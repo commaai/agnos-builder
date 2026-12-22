@@ -19,6 +19,7 @@ PARTITION_TIMEOUT=5
 # above PARTITION_TIMEOUT, a mount still has to find its partition and maybe format it
 MOUNT_TIMEOUT=10
 SOUND_TIMEOUT=20
+VIDEO_TIMEOUT=10
 # a DSP comes up in ~0.2s
 SUBSYS_TIMEOUT=10
 
@@ -60,6 +61,17 @@ function run_init {
   ) & PIDS+=($!)
 }
 
+# wait_for <seconds> <command>...
+# every wait has a limit, so whatever doesn't come only fails the job that needs it
+function wait_for {
+  local start=$SECONDS timeout=$1
+  shift
+  until "$@"; do
+    (( SECONDS - start < timeout )) || { echo "gave up on: $*"; return 1; }
+    sleep 0.01
+  done
+}
+
 # part_dev <partition>
 # prints the partition's device, found through sysfs: setup_devices makes the links at the same time as this
 function part_dev {
@@ -81,11 +93,7 @@ function mount_part {
 
 # wait_mount <mount point>
 function wait_mount {
-  local start=$SECONDS
-  until mountpoint -q "$1"; do
-    (( SECONDS - start < MOUNT_TIMEOUT )) || { echo "$1 not mounted"; return 1; }
-    sleep 0.01
-  done
+  wait_for $MOUNT_TIMEOUT mountpoint -q "$1"
 }
 
 function mount_dev {
@@ -166,35 +174,23 @@ function mount_home {
   mount -t overlay overlay -o lowerdir=/usr/default/home,upperdir=/rwtmp/home_upper,workdir=/rwtmp/home_work /home
 }
 
-# wait_restart_levels
 # a subsystem booted before these are set would take the whole SoC down if it crashes
-function wait_restart_levels {
-  local start=$SECONDS
-  while true; do
-    if grep -qvx RELATED /sys/bus/msm_subsys/devices/subsys*/restart_level; then
-      : # at least one subsystem is not ready
-    elif [ "$?" = 1 ]; then
-      return 0
-    fi
-    # Read errors can be transient too; retry until the same deadline.
-    (( SECONDS - start < PARTITION_TIMEOUT )) || { echo "restart levels not set"; return 1; }
-    sleep 0.01
-  done
+function restart_levels_set {
+  # 1: all of them are. 2 is a read error, those can be transient
+  grep -qvx RELATED /sys/bus/msm_subsys/devices/subsys*/restart_level
+  [ "$?" = 1 ]
 }
 
 # wait_subsys <name>
 # a subsystem is up once the kernel marks it ONLINE, after its firmware is running and has
 # reported in. subsystem_get() finishes in a kernel worker, so the boot_*dsp writes return before that
 function wait_subsys {
-  local d state start=$SECONDS
+  local d
   for d in /sys/bus/msm_subsys/devices/subsys*; do
     [ "$(< "$d/name")" = "$1" ] && break
   done
   [ "$(< "$d/name")" = "$1" ] || { echo "no subsystem $1"; return 1; }
-  until state=$(< "$d/state"); [ "$state" = ONLINE ]; do
-    (( SECONDS - start < SUBSYS_TIMEOUT )) || { echo "$1 is $state"; return 1; }
-    sleep 0.01
-  done
+  wait_for $SUBSYS_TIMEOUT grep -qx ONLINE "$d/state"
 }
 
 function set_restart_levels {
@@ -204,34 +200,32 @@ function set_restart_levels {
 
 function start_venus {
   wait_mount /firmware
-  until [ -e /dev/video33 ]; do
-    sleep 0.01
-  done
+  wait_for $VIDEO_TIMEOUT [ -e /dev/video33 ]
   # opening the node boots the venus encoder
   : < /dev/video33
 }
 
 function start_cdsp {
   wait_mount /firmware
-  wait_restart_levels
+  wait_for $PARTITION_TIMEOUT restart_levels_set
   echo 1 > /sys/kernel/boot_cdsp/boot
   wait_subsys cdsp
 }
 
+function sound_card_ready {
+  amixer -D hw:0 controls 2>/dev/null | grep -q "SEC_MI2S_RX Audio Mixer MultiMedia1"
+}
+
 function start_sound {
   wait_mount /firmware
-  wait_restart_levels
+  wait_for $PARTITION_TIMEOUT restart_levels_set
 
   # TODO: is this debug flag needed?
   echo 1 > /sys/module/subsystem_restart/parameters/enable_debug
   echo 1 > /sys/kernel/boot_adsp/boot
 
   # the card registers long before the ADSP is up. it says ONLINE from then on, so only the ADSP's own state says it's up
-  local start=$SECONDS
-  until amixer -D hw:0 controls 2>/dev/null | grep -q "SEC_MI2S_RX Audio Mixer MultiMedia1"; do
-    (( SECONDS - start < SOUND_TIMEOUT )) || { echo "sound card not ready"; return 1; }
-    sleep 0.01
-  done
+  wait_for $SOUND_TIMEOUT sound_card_ready
 
   amixer -D hw:0 -q cset "name='SEC_MI2S_RX Audio Mixer MultiMedia1'" 1
   if grep -q mici /sys/firmware/devicetree/base/model; then
