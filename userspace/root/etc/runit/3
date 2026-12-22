@@ -1,0 +1,10 @@
+#!/bin/bash
+# Shutdown. runit reboots or powers off when this is done
+PATH=/usr/sbin:/usr/bin
+sv -w 7 force-stop /etc/service/*
+# ssh sessions, and anything else that isn't a service
+kill -TERM -1
+sleep 0.5
+kill -KILL -1
+# or read-only, if something is stuck in the kernel with a file open
+timeout 10 umount -r /data /cache

@@ -1,0 +1,65 @@
+#!/bin/bash
+# PID 1 is runit, and this is the first thing it runs: set up what everything else needs, then boot.sh.
+# Services start once this is done, see /etc/runit/2.
+
+mount -n -t proc proc /proc
+mount -n -t sysfs -o nosuid,nodev,noexec sysfs /sys
+mount -n -t tmpfs -o nosuid,nodev,mode=755,size=20% tmpfs /run
+mkdir /dev/pts /dev/shm /run/lock /run/sv
+mount -n -t devpts -o nosuid,noexec,gid=5,mode=620,ptmxmode=666 devpts /dev/pts
+mount -n -t tmpfs -o nosuid,nodev,mode=1777 tmpfs /dev/shm
+mount -n -t debugfs -o nosuid,nodev,noexec debugfs /sys/kernel/debug
+mount -n -t pstore -o nosuid,nodev,noexec pstore /sys/fs/pstore
+ln -s /proc/self/fd /dev/fd
+ln -s /proc/self/fd/0 /dev/stdin
+ln -s /proc/self/fd/1 /dev/stdout
+ln -s /proc/self/fd/2 /dev/stderr
+chmod 1777 /run/lock
+
+# On 4.9, v2 can only do memory and process limits. /usr/comma/service.sh puts each service in one of these.
+mount -n -t cgroup2 -o nosuid,nodev,noexec cgroup2 /sys/fs/cgroup
+mkdir -p /sys/fs/cgroup/{app/sessions,background}
+echo "+memory +pids" > /sys/fs/cgroup/cgroup.subtree_control
+echo "+memory" > /sys/fs/cgroup/background/cgroup.subtree_control
+echo 512M > /sys/fs/cgroup/background/memory.max
+# a process exiting with thousands of threads stalls the whole SoC, ~8 ms per 1000. the
+# background peaks under 100 tasks
+echo 512 > /sys/fs/cgroup/background/pids.max
+
+# CPU policy needs a separate v1 hierarchy.
+# The app uses its root: child cpusets lose CPUs permanently when openpilot hotplugs them.
+BACKGROUND=/dev/cpusets/background
+mkdir -p /dev/cpusets &&
+mount -n -t cgroup -o cpuset,cpu cpusets /dev/cpusets &&
+mkdir "$BACKGROUND" &&
+echo 0,1 > "$BACKGROUND/cpuset.cpus" &&
+echo 0 > "$BACKGROUND/cpuset.mems" &&
+# The root group's default is 1024.
+echo 64 > "$BACKGROUND/cpu.shares" &&
+# A zero RT budget makes the kernel refuse SCHED_FIFO.
+echo 0 > "$BACKGROUND/cpu.rt_runtime_us" &&
+# The app moves itself out as user comma.
+chgrp comma /dev/cpusets/cgroup.procs &&
+chmod 664 /dev/cpusets/cgroup.procs &&
+# Services inherit this from PID 1. This script and boot.sh stay out of it, the app waits for them.
+echo 1 > "$BACKGROUND/cgroup.procs"
+ionice -c idle -p 1
+
+# Cover both existing IRQs and ones requested later. Openpilot moves its own.
+echo 3 > /proc/irq/default_smp_affinity
+for irq in /proc/irq/*/smp_affinity; do
+  echo 3 2> /dev/null > "$irq"
+done
+
+# reboot and poweroff talk to runit through these
+install -m 0 /dev/null /run/runit.stopit
+install -m 0 /dev/null /run/runit.reboot
+
+# The log daemon isn't up yet, but it picks up the kernel's log. That one drops messages from userspace that come too fast
+echo on > /proc/sys/kernel/printk_devkmsg
+# The timeout is only a backstop, boot.sh gives up first and reports what failed.
+# Not a pipe: this would wait for a stuck job to close it.
+timeout 130 /usr/comma/boot.sh > >(while read -r line; do echo "$line"; echo "boot.sh: $line" > /dev/kmsg; done) 2>&1
+
+# Services start even if some of it failed
+exit 0

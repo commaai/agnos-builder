@@ -59,8 +59,9 @@ RUN apt-get update && \
     libc6 \
     libglib2.0-0t64 \
     libgudev-1.0-0 \
-    libsystemd0 && \
-    test ! -e /lib/systemd/system/ModemManager.service
+    libmm-glib0 \
+    libpolkit-gobject-1-0 \
+    libsystemd0
 
 ARG XDG_DATA_HOME="/usr/local"
 
@@ -98,7 +99,6 @@ RUN tar -xJf /usr/comma/agnos-apps.tar.xz -C /usr/comma && \
 COPY ./userspace/root/home/$USERNAME/.config/ /root/.config
 
 RUN chown -R $USERNAME: /home/$USERNAME
-RUN touch -r /lib/systemd/systemd /etc/fstab
 
 COPY ./output/linux-headers/include/ /usr/include/
 
@@ -112,9 +112,10 @@ RUN clang -O2 -o /home/$USERNAME/power_burn_max /tmp/agnos/power_burn_max.c \
     -lpthread && rm /tmp/agnos/power_burn_max.c \
     && chown $USERNAME: /home/$USERNAME/power_burn_max
 
-# Setup systemd services
+# Setup services
 COPY ./userspace/services.sh /tmp/agnos
-RUN /tmp/agnos/services.sh
+RUN --mount=type=bind,source=userspace/root/etc/sv,target=/tmp/agnos/sv \
+    /tmp/agnos/services.sh $(ls /tmp/agnos/sv)
 
 # Prefer ipv4 over ipv6
 RUN echo "precedence ::ffff:0:0/96 100" >> /etc/gai.conf
@@ -179,7 +180,7 @@ RUN --mount=type=bind,from=agnos,target=/rootfs,rw \
     cd /rootfs && \
     ln -sf /proc/sys/kernel/hostname etc/hostname && \
     printf "127.0.0.1    localhost.localdomain localhost\n127.0.0.1    comma\n" > etc/hosts && \
-    ln -sf /run/networkd/resolv.conf etc/resolv.conf && \
+    ln -sf /run/resolv.conf etc/resolv.conf && \
     setcap cap_net_raw+ep bin/ping && \
     printf "%s\n%s\n" "$GIT_HASH" "$BUILD_DATETIME" > BUILD && \
     mkdir /out && \

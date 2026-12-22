@@ -1,0 +1,5 @@
+#!/bin/bash
+exec 2>&1
+# a killed modem.py leaves this behind
+rm -f /dev/shm/modem
+exec /usr/comma/service.sh background comma /usr/bin/python3 -u /usr/comma/modem.py

@@ -13,12 +13,30 @@ apt-get install --no-install-recommends -yq ca-certificates curl sudo wget
 
 # Base packages, development tools, and networking.
 apt-get upgrade -yq
+
+# AGNOS uses runit, and has no udev or polkit. This stands in for them where other packages depend on them,
+# so that they never get installed, neither here nor by apt on a device.
+mkdir -p /tmp/no-systemd/DEBIAN
+cat > /tmp/no-systemd/DEBIAN/control <<EOF
+Package: agnos-no-systemd
+Version: 1
+Architecture: all
+Maintainer: comma
+Description: stands in for systemd, udev and polkit
+Provides: systemd (= 255.4), systemd-sysv, libpam-systemd, default-logind, logind, udev (= 255.4), polkitd
+Conflicts: systemd, systemd-sysv, libpam-systemd, udev, polkitd
+EOF
+dpkg-deb --build /tmp/no-systemd
+dpkg -i /tmp/no-systemd.deb
+rm -r /tmp/no-systemd /tmp/no-systemd.deb
+
 apt-get install --no-install-recommends -yq \
     adduser \
     alsa-utils \
     apport \
     apport-retrace \
     bc \
+    chrony \
     dnsmasq-base \
     gdb \
     git \
@@ -42,9 +60,8 @@ apt-get install --no-install-recommends -yq \
     psmisc \
     rsync \
     rsyslog \
+    runit \
     strace \
-    systemd \
-    systemd-sysv \
     tmux \
     usbutils \
     vim \
@@ -55,16 +72,16 @@ useradd -G sudo -m -s /bin/bash "$USERNAME"
 echo "$USERNAME:$PASSWD" | chpasswd
 groupadd gpio
 groupadd gpu
-groupadd input
-usermod -aG root,video,gpio,adm,gpu,audio,disk,dialout,systemd-journal,netdev "$USERNAME"
+groupadd --system input
+usermod -aG root,video,gpio,adm,gpu,audio,disk,dialout,netdev "$USERNAME"
 echo "$USERNAME ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
 
-# Kernel and scheduling settings. not in /etc/sysctl.conf: systemd links that into sysctl.d, so sysctl would read it twice,
-# and the kernel refuses to set sched_boost again
+# Kernel and scheduling settings.
 rm /etc/sysctl.d/10-bufferbloat.conf  # this kernel doesn't have fq_codel, and sysctl fails if one doesn't exist
 echo "net.ipv4.conf.all.rp_filter = 2" >> /etc/sysctl.d/99-comma.conf
 echo "vm.dirty_expire_centisecs = 200" >> /etc/sysctl.d/99-comma.conf
 echo "kernel.sched_boost = 1" >> /etc/sysctl.d/99-comma.conf
+echo "net.unix.max_dgram_qlen = 512" >> /etc/sysctl.d/99-comma.conf
 # native crashes go to apport, for openpilot's tombstoned. its own way to set this takes a slow Python start
 echo "kernel.core_pattern = |/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -F%F -- %E" >> /etc/sysctl.d/99-comma.conf
 echo "kernel.core_pipe_limit = 10" >> /etc/sysctl.d/99-comma.conf

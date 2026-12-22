@@ -1,0 +1,4 @@
+#!/bin/bash
+exec 2>&1
+until [ -S /run/dbus/system_bus_socket ]; do sleep 0.1; done
+exec /usr/comma/service.sh background root /usr/sbin/wpa_supplicant -u -s -O "DIR=/run/wpa_supplicant GROUP=netdev"

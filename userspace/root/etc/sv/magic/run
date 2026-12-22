@@ -1,0 +1,10 @@
+#!/bin/bash
+exec 2>&1
+# debugfs is root only, so this hands magic the screen calibration node as fd 3. not every panel has it
+node=/sys/kernel/debug/dsi_dwo_video_display/mipi_command
+if [ -e "$node" ] && exec 3<> "$node"; then
+  export LISTEN_FDS=1 LISTEN_FDNAMES=mipi_command
+fi
+# below 0, so the kernel's lowmemorykiller never picks the app
+export OOM_SCORE_ADJ=-500
+exec /usr/comma/service.sh app comma /usr/local/venv/bin/python -u /usr/comma/magic.py

@@ -1,0 +1,2 @@
+#!/bin/bash
+exec /usr/comma/service.sh background root /usr/sbin/rsyslogd -n -i NONE

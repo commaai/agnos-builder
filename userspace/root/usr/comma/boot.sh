@@ -13,7 +13,7 @@
 #   subsystem boot does not hang the whole process or impact the rest of the system
 # ******************************************************************************************
 
-# boot.service's systemd timeout has to stay above this
+# the timeout in /etc/runit/1 has to stay above this
 INIT_TIMEOUT=120
 PARTITION_TIMEOUT=5
 # above PARTITION_TIMEOUT, a mount still has to find its partition and maybe format it
@@ -47,7 +47,7 @@ function run_init {
 }
 
 # part_dev <partition>
-# prints the partition's device. it's found through sysfs so this doesn't wait for udev's links
+# prints the partition's device, found through sysfs: setup_devices makes the links at the same time as this
 function part_dev {
   local uevent start=$SECONDS
   until uevent=$(grep -lx "PARTNAME=$1" /sys/class/block/sd*/uevent 2>/dev/null); do
@@ -59,8 +59,6 @@ function part_dev {
 }
 
 # mount_part <partition> <mount point> [mount options]
-# partitions are mounted here, not in fstab: a mount from fstab waits for its device unit,
-# and systemd only gets those from udev
 function mount_part {
   local dev
   dev=$(part_dev "$1")
@@ -121,17 +119,14 @@ function mount_var {
   mount -t tmpfs -o rw,nosuid,nodev,size=128M,mode=755 tmpfs /var
   mkdir /var/log
   mount -t tmpfs -o rw,nosuid,nodev,size=128M,mode=755 tmpfs /var/log
-  # the rest of /var, enough for services and apt to be happy. systemd-tmpfiles-setup makes some of it too, but only
-  # after this is done
+  # the rest of /var, enough for services and apt to be happy
   ln -s ../run /var/run
   ln -s ../run/lock /var/lock
-  mkdir -p /var/{cache,lib/dpkg,spool/cron/atjobs}
+  mkdir -p /var/{cache,lib/dpkg,lib/NetworkManager,lib/chrony,spool/cron/atjobs}
   touch /var/lib/dpkg/{lock-frontend,status}
   mkdir -m 1777 /var/tmp
   mkdir -m 3777 /var/crash
   install -d -o comma -g comma -m 700 /var/tmp/xdg
-  # the first units with a mount namespace all try to create this, and systemd before v257 fails the ones that lose the race
-  mkdir -p /run/systemd/incoming
 }
 
 function mount_home {

@@ -1,0 +1,7 @@
+#!/bin/bash
+# Runs the services in /etc/service until shutdown. Try: sudo sv status /etc/service/*, sudo sv restart comma
+echo -1000 > /proc/self/oom_score_adj  # /usr/comma/service.sh puts it back for the services
+ulimit -Hn 524288
+ulimit -l 8192
+# without what the kernel puts in the environment. exec, since runit only restarts this if it's killed by a signal itself
+exec env -i LANG=en_US.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin runsvdir -P /etc/service

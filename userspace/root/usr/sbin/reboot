@@ -1,0 +1,3 @@
+#!/bin/bash
+# reboot, poweroff and halt. -f does it right away, without stopping anything: runit's own only knows that as --force
+exec -a "${0##*/}" /usr/lib/runit/shutdown "${@/#-f/--force}"

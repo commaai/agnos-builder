@@ -1,0 +1,4 @@
+#!/bin/bash
+exec 2>&1
+until [ -S /run/avahi-daemon/socket ]; do sleep 0.1; done
+exec /usr/comma/service.sh background comma /usr/comma/avahi-publish-service.sh

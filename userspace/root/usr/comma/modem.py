@@ -212,11 +212,17 @@ class PPPSession:
     self._peer = peer
     return True
 
-  def install_dns(self, dns_servers: list[str]) -> None:
-    """networkd.py uses them while there's no Wi-Fi or Ethernet"""
-    if dns_servers:
-      DNS_PATH.write_text("\n".join(dns_servers))
-      logging.info(f"ppp0 DNS = {dns_servers}")
+  def maybe_install_dns(self, dns_servers: list[str]) -> bool:
+    """Use the network's DNS servers; kill the session on failure to force a retry."""
+    if not dns_servers:
+      return False
+    r = subprocess.run(["sudo", "/usr/comma/dns.sh", "ppp0", *dns_servers], capture_output=True, text=True)
+    if r.returncode != 0:
+      logging.warning(f"dns.sh failed: {r.stderr.strip()}")
+      self.kill()
+      return False
+    logging.info(f"ppp0 DNS = {dns_servers}")
+    return True
 
   @staticmethod
   def cleanup_routes():
@@ -225,7 +231,7 @@ class PPPSession:
     # rules don't have a flush; delete until none remain
     while subprocess.run(["sudo", "ip", "rule", "del", "table", "1000"], capture_output=True).returncode == 0:
       pass
-    DNS_PATH.unlink(missing_ok=True)
+    subprocess.run(["sudo", "/usr/comma/dns.sh", "ppp0"], capture_output=True)
 
 
 class Modem:
