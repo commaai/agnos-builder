@@ -406,8 +406,11 @@ def import_from_netplan():
       log.warning("%s stays with netplan: %r", netplan, e)
 
 
+IP_FORWARD = Path("/proc/sys/net/ipv4/ip_forward")
+
+
 def stop_hotspot():
-  run("sysctl", "net.ipv4.ip_forward=0")  # first: never without the rules
+  IP_FORWARD.write_text("0")  # first: never without the rules
   run("pkill", "-f", f"^dnsmasq .*--interface={IFACE} ", may_fail=True)
   for table, rule in HOTSPOT_RULES:
     run("iptables", "-t", table, "-D", *rule, may_fail=True)
@@ -419,7 +422,7 @@ def start_hotspot(share: bool) -> subprocess.Popen | None:
     return None
   run("ip", "addr", "replace", f"{HOTSPOT_IP}/24", "dev", IFACE)
   if share:
-    run("sysctl", "net.ipv4.ip_forward=1")
+    IP_FORWARD.write_text("1")
   return subprocess.Popen(["dnsmasq", "--keep-in-foreground", "--conf-file=/dev/null", "--bind-interfaces", f"--interface={IFACE}", "--except-interface=lo",
                            "--no-ping", "--clear-on-reload", "--dhcp-range=192.168.43.2,192.168.43.254,1h", f"--dhcp-leasefile={RUN}/dnsmasq.leases",
                            "--dhcp-authoritative",  # phones ask for the address they had before we rebooted, and wait long if nobody says yes
