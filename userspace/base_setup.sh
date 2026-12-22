@@ -23,7 +23,7 @@ Version: 1
 Architecture: all
 Protected: yes
 Maintainer: comma
-Depends: runit, sysuser-helper
+Depends: runit, sysuser-helper, systemd-standalone-sysusers
 Description: stands in for systemd, udev and polkit
 Provides: systemd (= 255.4), systemd-sysv, libpam-systemd, default-logind, logind, udev (= 255.4), polkitd
 Conflicts: systemd, systemd-sysv, libpam-systemd, udev, polkitd
