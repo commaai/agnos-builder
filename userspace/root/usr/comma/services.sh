@@ -139,8 +139,8 @@ function before_ssh {
 
 function before_dbus { mkdir -p /run/dbus; }
 function before_wpa_supplicant { wait_socket $DBUS; }
-function before_avahi { wait_socket $DBUS; }
-function before_avahi-publish { wait_socket /run/avahi-daemon/socket; }
+function before_avahi-daemon { wait_socket $DBUS; }
+function before_avahi-ssh-publish { wait_socket /run/avahi-daemon/socket; }
 
 function before_NetworkManager {
   wait_socket $DBUS
@@ -167,10 +167,10 @@ function before_oneshots {
   chmod 664 /dev/bus/usb/*/*
   find /dev/input -maxdepth 1 -type c -exec chgrp input {} + -exec chmod 666 {} +
 
-  setpriv --reuid=comma --regid=comma --init-groups /usr/comma/debug.py &
+  setpriv --reuid=comma --regid=comma --init-groups /usr/comma/debug.py |& logger -t agnos-debug &
 
   # only on a UP: its TCAN4551s are in the devicetree
-  [ ! -e /sys/firmware/devicetree/base/soc/spi@880000/can@1 ] || /usr/comma/ultimate_provisioning.sh
+  [ ! -e /sys/firmware/devicetree/base/soc/spi@880000/can@1 ] || /usr/comma/ultimate_provisioning.sh |& logger -t ultimate_provisioning
 }
 
 PYTHON="/usr/local/venv/bin/python -u"
@@ -184,7 +184,7 @@ run_service app root adbd /usr/comma/adbd
 # sessions leave its cgroup, so they outlive it. see run_in_app_group.sh
 run_service background root ssh /usr/sbin/sshd -D
 run_service background root param_watcher /usr/comma/param_watcher.sh
-run_service background root dbus dbus-daemon --system --nofork --nopidfile
+run_service background root dbus dbus-daemon --system --nofork --nopidfile --syslog-only
 run_service background root wifi /usr/comma/wifi.sh
 run_service background root wpa_supplicant wpa_supplicant -u -s -O "DIR=/run/wpa_supplicant GROUP=netdev"
 # it only waits for udev to initialize a device if /sys is writable, as it wouldn't be in a container
@@ -197,8 +197,8 @@ run_service background root dns dnsmasq --keep-in-foreground --log-facility=- --
 run_service background root lte sleep infinity
 run_service background comma modem /usr/bin/python3 -u /usr/comma/modem.py
 run_service background root timesync /usr/bin/python3 -IS /usr/comma/timesync.py
-run_service background root avahi avahi-daemon
-run_service background comma avahi-publish /usr/comma/avahi-publish-service.sh
+run_service background root avahi-daemon avahi-daemon
+run_service background comma avahi-ssh-publish /usr/comma/avahi-publish-service.sh
 run_service background root brightnessd $PYTHON /usr/comma/brightnessd.py
 run_service background root power_monitor $PYTHON /usr/comma/power_monitor.py
 run_service background root power_drop_monitor $PYTHON /usr/comma/power_drop_monitor.py

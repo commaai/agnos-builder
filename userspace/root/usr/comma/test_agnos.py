@@ -20,7 +20,7 @@ LOG = "/var/log/messages"
 APPS = ("/usr/comma/setup", "/usr/comma/reset", "/usr/comma/updater")
 
 # signs of a crash, restart loop or broken filesystem
-LOG_ERRORS = ["segfault", "Traceback (most recent call last)", "Out of memory", "Memory cgroup out of memory", "oom-kill",
+LOG_ERRORS = ["segfault", "core dumped", "Traceback (most recent call last)", "Out of memory", "Memory cgroup out of memory", "oom-kill",
               "EXT4-fs error", "I/O error"]
 # process names allowed to listen on anything but loopback
 LISTENERS = {"sshd", "avahi-daemon"}
@@ -57,7 +57,12 @@ def read(path):
     return f.read().strip("\0\n ")
 
 def read_log():
-  return "\n".join(read(f) for f in (LOG + ".1", LOG) if os.path.exists(f))
+  log = ""
+  for path in (LOG + ".1", LOG):
+    if os.path.exists(path):
+      with open(path, errors="replace") as f:
+        log += f.read()
+  return log
 
 def refresh_rate(n=60):
   """The panel's vblanks per second, whoever's drawing."""
@@ -114,7 +119,7 @@ class TestAgnos(unittest.TestCase):
     log = read_log()
     for job in re.findall(r"^run_init (\w+)$", read("/usr/comma/boot.sh"), re.M):
       with self.subTest(job=job):
-        self.assertTrue(re.search(rf"boot\.sh: \S*{job} done in", log))
+        self.assertTrue(re.search(rf" boot: \S*{job} done in", log))
 
   def test_services_running(self):
     # started by params, not on every device, stopped by the rack, and done once the clock is right
@@ -172,6 +177,15 @@ class TestAgnos(unittest.TestCase):
     log = read_log()
     for s in LOG_ERRORS:
       self.assertNotIn(s, log)
+
+  def test_log(self):
+    # a service, and the kernel from before anything could log
+    log = read_log()
+    self.assertRegex(log, r"(?m)^\S+ \d magic\S*: ")
+    self.assertRegex(log, r"(?m)^\S+ \d kernel: .*Linux version ")
+    line = f"test_agnos {time.monotonic()}"
+    subprocess.run(["logger", "-p", "user.warning", "-t", "test_agnos", line], check=True)
+    self.assertTrue(wait_for(lambda: f" 4 test_agnos: {line}\n" in read_log()))
 
   def test_no_kernel_crashes(self):
     dmesg = run("sudo", "dmesg")

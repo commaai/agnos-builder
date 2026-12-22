@@ -8,7 +8,7 @@ trap '' INT QUIT TSTP
 # The log daemon isn't up yet, but it picks up the kernel's log. The last lines can still be on their way when this
 # exits, which hangs up the console, so ignore that and write to the slow console last.
 # Not a pipeline: this would wait for a stuck job to close it. And >() needs /dev/fd, which boot.sh makes.
-coproc LOG { trap '' HUP; while IFS= read -r line; do echo "boot.sh: $line" > /dev/kmsg; echo "$line" >&2; done; }
+coproc LOG { trap '' HUP; while IFS= read -r line; do echo "boot: $line" > /dev/kmsg; echo "$line" >&2; done; }
 exec 3>&"${LOG[1]}"  # a background command can't use the coproc's own
 # The timeout is only a backstop, boot.sh gives up first and reports what failed.
 timeout -k 1 130 /usr/comma/boot.sh >&3 2>&1 &
