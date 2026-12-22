@@ -12,7 +12,6 @@
 # is what runsvdir runs for a service, see the end
 ACTION=$1 NAME=$2 CODE=$3 SIGNAL=$4
 NAMES=()
-DBUS=/run/dbus/system_bus_socket
 
 # run_service <app|background> <user> <name> <command>...
 # background: cores 0-1, idle I/O and no realtime (see boot.sh), and a memory limit. app: none of that.
@@ -53,8 +52,11 @@ function finish {
 # to the log under the service's name, see /etc/rsyslog.conf
 function log {
   enter_background
-  # logger drops everything until rsyslog is up. without it, better that than services waiting to print
-  wait_socket /dev/log
+  # logger drops everything until rsyslog is up. without it, better that after 5 s than services waiting to print
+  for _ in {1..100}; do
+    [ ! -S /dev/log ] || break
+    sleep 0.05
+  done
   exec logger --size 8192 -t "$NAME"
 }
 
@@ -75,16 +77,6 @@ function kill_all {
     case $i in 0) kill -TERM $(< "$1/cgroup.procs") ;; 2?) kill -KILL $(< "$1/cgroup.procs") ;; esac
     sleep 0.1
   done 2> /dev/null
-}
-
-# wait_socket <path>
-# gives up after 5 s. the loggers also run without it, the others fail and start again
-function wait_socket {
-  local i
-  for i in {1..100}; do
-    [ ! -S "$1" ] || break
-    sleep 0.05
-  done
 }
 
 # Everything that logs waits for this, sudo and sshd too, so if it hangs it's killed and starts again.
@@ -134,10 +126,6 @@ function before_ssh {
   ssh-keygen -A -f /data
 }
 
-function before_dbus { mkdir -p /run/dbus; }
-function before_avahi-daemon { wait_socket $DBUS; }
-function before_avahi-ssh-publish { wait_socket /run/avahi-daemon/socket; }
-
 function before_lte { /usr/comma/lte/lte.sh start; }
 function after_lte { timeout 5 /usr/comma/lte/lte.sh stop; }
 
@@ -174,14 +162,12 @@ run_service app root adbd /usr/comma/adbd
 # sessions leave its cgroup, so they outlive it. see run_in_app_group.sh
 run_service background root ssh /usr/sbin/sshd -D
 run_service background root param_watcher /usr/comma/param_watcher.sh
-run_service background root dbus dbus-daemon --system --nofork --nopidfile --syslog-only
 run_service background root wifi /usr/comma/wifi.sh
 run_service background root networkd /usr/bin/python3 -IB /usr/comma/networkd.py
 run_service background root lte sleep infinity
 run_service background comma modem /usr/bin/python3 -u /usr/comma/modem.py
 run_service background root timesync /usr/bin/python3 -IS /usr/comma/timesync.py
-run_service background root avahi-daemon avahi-daemon
-run_service background comma avahi-ssh-publish /usr/comma/avahi-publish-service.sh
+run_service background root avahi-daemon /usr/comma/avahi.sh
 run_service background root brightnessd $PYTHON /usr/comma/brightnessd.py
 run_service background root power_monitor $PYTHON /usr/comma/power_monitor.py
 run_service background root power_drop_monitor $PYTHON /usr/comma/power_drop_monitor.py
