@@ -1,10 +1,6 @@
 #!/bin/bash
 # Shutdown. runit reboots or powers off when this is done
 PATH=/usr/sbin:/usr/bin
-# out of the background, see /etc/runit/1
-echo $$ > /dev/cpusets/cgroup.procs
-ionice -c best-effort -p $$
-
 sv -w 7 force-stop /etc/service/*
 # it doesn't wait for the ones it had to kill, or for their finish scripts. those take up to 3 s
 for _ in {1..40}; do

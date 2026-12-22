@@ -56,13 +56,7 @@ echo 0 > "$BACKGROUND/cpuset.mems" &&
 # The root group's default is 1024.
 echo 64 > "$BACKGROUND/cpu.shares" &&
 # A zero RT budget makes the kernel refuse SCHED_FIFO.
-echo 0 > "$BACKGROUND/cpu.rt_runtime_us" &&
-# The app moves itself out as user comma.
-chgrp comma /dev/cpusets/cgroup.procs &&
-chmod 664 /dev/cpusets/cgroup.procs &&
-# Services inherit this from PID 1. This script and boot.sh stay out of it, the app waits for them.
-echo 1 > "$BACKGROUND/cgroup.procs"
-ionice -c idle -p 1
+echo 0 > "$BACKGROUND/cpu.rt_runtime_us"
 # for the services too, and PAM gives ssh and sudo sessions the limits PID 1 has
 prlimit -p 1 --nofile=1024:524288 --memlock=8388608:8388608
 

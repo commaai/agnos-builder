@@ -1,5 +1,7 @@
 #!/bin/bash
 # /etc/sv/*/log/run: a service's output goes to the log under its name, see /etc/rsyslog.conf
+echo $$ > /dev/cpusets/background/cgroup.procs
+ionice -c idle -p $$
 cd ..
 # the supervisors are at -1000 and in the root cgroup, that's not for this
 echo 0 > /proc/self/oom_score_adj

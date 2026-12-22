@@ -1,10 +1,16 @@
 #!/bin/bash
 # service.sh app|background <user> <command>...
 # What every /etc/sv/*/run ends with. Runs the command in a cgroup of its own, so that sv_finish.sh finds everything it started.
-# background: cores 0-1, idle I/O and no realtime, inherited from PID 1 (see /etc/runit/1), and a memory limit.
+# background: cores 0-1, idle I/O and no realtime (see /etc/runit/1), and a memory limit.
 # app: none of that.
 tier=$1 user=$2
 shift 2
+
+# first, the app needs the cores while everything starts
+if [ "$tier" = background ]; then
+  echo $$ > /dev/cpusets/background/cgroup.procs
+  ionice -c idle -p $$
+fi
 
 cgroup=/sys/fs/cgroup/$tier/${PWD##*/}
 # if it's there, the last run may have left something in it: finish doesn't run when its runsv is killed
@@ -19,5 +25,4 @@ echo "${OOM_SCORE_ADJ:-0}" > /proc/self/oom_score_adj
 cd /
 [ "$user" = root ] || set -- setpriv --reuid="$user" --regid="$user" --init-groups \
   env HOME="/home/$user" USER="$user" LOGNAME="$user" SHELL=/bin/bash "$@"
-[ "$tier" = app ] && set -- /usr/comma/run_in_app_group.sh "$@"
 exec "$@"
