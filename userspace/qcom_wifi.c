@@ -107,6 +107,7 @@ static const char *const parts[][2] = {
   {"/boot/modem_fs1", "modemst1"}, {"/boot/modem_fs2", "modemst2"}, {"/boot/modem_fsc", "fsc"}, {"/boot/modem_fsg", "fsg"},
 };
 static int part_fds[4];
+static int rmtfs_fd;  // the parent has this too, so it's there before the modem boots and when we start again
 static uint8_t *mem;
 static uint64_t mem_addr, mem_size;
 
@@ -164,7 +165,7 @@ static void rmtfs(void) {
     part_fds[i] = open(path, O_RDWR | O_SYNC);  // a write has to be on disk before the modem is told it's done
     if (part_fds[i] < 0) err(1, "%s", path);
   }
-  qmi_serve(ipc_serve(14, 1), rmtfs_handle);
+  qmi_serve(rmtfs_fd, rmtfs_handle);
 }
 
 // *** service locator: which protection domain to watch for restarts. From https://github.com/linux-msm/pd-mapper ***
@@ -374,6 +375,7 @@ static void wlfw(void) {
 // *** main ***
 
 static void (*const jobs[])(void) = {rmtfs, locator, tftp, wlfw};
+static int modem_fd = -1;
 
 static pid_t start(int i) {
   pid_t parent = getpid(), pid = fork();
@@ -381,6 +383,7 @@ static pid_t start(int i) {
   if (pid > 0) return pid;
   prctl(PR_SET_PDEATHSIG, SIGKILL);
   if (getppid() != parent) exit(1);  // it died before that
+  close(modem_fd);
   jobs[i]();
   exit(1);
 }
@@ -391,10 +394,15 @@ int main(void) {
   int fd = ipc_socket();
   ioctl(fd, IPC_CONFIG_SEC_RULES, (uint32_t[4]){0});
   close(fd);
+  rmtfs_fd = ipc_serve(14, 1);
   tftp_fd = ipc_serve(4096, 1);
 
   pid_t pids[4];
   for (int i = 0; i < 4; i++) pids[i] = start(i);
+  // This boots the modem, and closing it shuts it down. That needs the jobs: if they're gone it takes 10 s, not 0.5.
+  // When we end, the kernel closes our files before it kills them.
+  // https://github.com/commaai/agnos-kernel-sdm845/blob/8b0e4d289b246a5cc1b0484b25a3f9f8d4772544/drivers/soc/qcom/subsystem_restart.c#L1215-L1251
+  if ((modem_fd = open("/dev/subsys_modem", O_RDONLY)) < 0) err(1, "/dev/subsys_modem");
   for (pid_t pid; (pid = wait(NULL)) > 0;) {
     sleep(1);
     for (int i = 0; i < 4; i++) {

@@ -54,8 +54,8 @@ if [ ! -f /run/comma-booted ]; then
   sudo touch /run/comma-booted
   if [ -f "$RESET_TRIGGER" ]; then
     echo "launching system reset, reset trigger present"
-    rm -f $RESET_TRIGGER
     $RESET
+    rm -f $RESET_TRIGGER
   elif (( "$(cat /sys/devices/platform/soc/894000.i2c/i2c-*/*/touch_count)" > 4 )); then
     echo "launching system reset, got taps"
     $RESET --tap-reset

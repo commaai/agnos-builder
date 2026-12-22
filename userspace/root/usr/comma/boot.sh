@@ -37,6 +37,8 @@ echo on > /proc/sys/kernel/printk_devkmsg
 # The clock starts in 1970. openpilot knows that a date this old isn't right yet, timesync.py sets the real one.
 # Before the jobs, they time out by the clock
 date -s 2024-01-01 > /dev/null
+# a subsystem booted before this would take the whole SoC down if it crashes
+for level in /sys/bus/msm_subsys/devices/subsys*/restart_level; do echo related > "$level"; done
 trap - ERR
 
 # run_init <function>
@@ -174,13 +176,6 @@ function mount_home {
   mount -t overlay overlay -o lowerdir=/usr/default/home,upperdir=/rwtmp/home_upper,workdir=/rwtmp/home_work /home
 }
 
-# a subsystem booted before these are set would take the whole SoC down if it crashes
-function restart_levels_set {
-  # 1: all of them are. 2 is a read error, those can be transient
-  grep -qvx RELATED /sys/bus/msm_subsys/devices/subsys*/restart_level
-  [ "$?" = 1 ]
-}
-
 # wait_subsys <name>
 # a subsystem is up once the kernel marks it ONLINE, after its firmware is running and has
 # reported in. subsystem_get() finishes in a kernel worker, so the boot_*dsp writes return before that
@@ -193,14 +188,8 @@ function wait_subsys {
   wait_for $SUBSYS_TIMEOUT grep -qx ONLINE "$d/state"
 }
 
-function set_restart_levels {
-  # don't restart whole SoC on subsystem crash
-  echo related | tee /sys/bus/msm_subsys/devices/subsys*/restart_level > /dev/null
-}
-
 function start_venus {
   wait_mount /firmware
-  wait_for $PARTITION_TIMEOUT restart_levels_set
   # it can come after setup_devices' sweep
   wait_for $VIDEO_TIMEOUT [ -e /dev/video33 ]
   chgrp video /dev/video3[23]
@@ -213,7 +202,6 @@ function start_venus {
 
 function start_cdsp {
   wait_mount /firmware
-  wait_for $PARTITION_TIMEOUT restart_levels_set
   echo 1 > /sys/kernel/boot_cdsp/boot
   wait_subsys cdsp
 }
@@ -224,7 +212,6 @@ function sound_card_ready {
 
 function start_sound {
   wait_mount /firmware
-  wait_for $PARTITION_TIMEOUT restart_levels_set
 
   # TODO: is this debug flag needed?
   echo 1 > /sys/module/subsystem_restart/parameters/enable_debug
@@ -438,7 +425,6 @@ run_init mount_cache
 run_init mount_tmp
 run_init mount_var
 run_init mount_home
-run_init set_restart_levels
 run_init start_venus
 run_init start_cdsp
 run_init start_sound

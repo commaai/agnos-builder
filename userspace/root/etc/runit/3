@@ -1,11 +1,9 @@
 #!/bin/bash
 # Shutdown. runit reboots or powers off when this is done
 PATH=/usr/sbin:/usr/bin
-# networkd before wifi, so access points still hear that we leave. param_watcher would start ssh and adb again,
+# networkd before qcom_wifi, so access points still hear that we leave. param_watcher would start ssh and adb again,
 # and sv measures by the clock, so timesync can't set it anymore
 sv -w 2 stop timesync param_watcher networkd
-# this shuts the modem down. 0.5 s, or 10 s if qcom_wifi is already gone
-sv -w 5 stop wifi
 sv down /etc/service/*
 # lte's finish takes up to 8 s. sv's KILL can make a finish run twice
 for _ in {1..90}; do
