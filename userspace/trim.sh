@@ -25,6 +25,8 @@ rm /usr/share/glvnd/egl_vendor.d/50_mesa.json
 
 # nothing reads these, see boot.sh and /etc/sv
 rm -rf /usr/lib/udev /etc/udev /usr/lib/systemd /etc/systemd
+# runit's own, for a keyboard's ctrl-alt-del
+rm /etc/runit/ctrlaltdel
 
 # these take chrony offline, or write to resolv.conf beside dns.sh
 rm /etc/ppp/ip-{up,down}.d/{chrony,0000usepeerdns} /usr/lib/NetworkManager/dispatcher.d/20-chrony-*

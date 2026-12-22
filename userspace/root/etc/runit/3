@@ -1,10 +1,25 @@
 #!/bin/bash
 # Shutdown. runit reboots or powers off when this is done
 PATH=/usr/sbin:/usr/bin
+# out of the background, see /etc/runit/1
+echo $$ > /dev/cpusets/cgroup.procs
+ionice -c best-effort -p $$
+
 sv -w 7 force-stop /etc/service/*
+# it doesn't wait for the ones it had to kill, or for their finish scripts. those take up to 3 s
+for _ in {1..40}; do
+  sv status /etc/service/* | grep -qE '^(run|finish):' || break
+  sleep 0.1
+done
 # ssh sessions, and anything else that isn't a service
 kill -TERM -1
 sleep 0.5
 kill -KILL -1
-# or read-only, if something is stuck in the kernel with a file open
-timeout 10 umount -r /data /cache
+# They're busy until the last process is gone. Read-only is as good, if something is stuck in the kernel with a file open
+for fs in /data /cache; do
+  for _ in {1..20}; do
+    mountpoint -q $fs || break
+    umount -r $fs && break
+    sleep 0.1
+  done
+done

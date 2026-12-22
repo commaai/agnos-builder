@@ -2,6 +2,9 @@
 # PID 1 is runit, and this is the first thing it runs: boot.sh, right after what that needs, and what the services
 # need beside it. They start once both are done, see /etc/runit/2.
 
+# the serial console is this script's terminal, and a stray Ctrl-C there mustn't end it
+trap '' INT QUIT TSTP
+
 mount -n -t proc proc /proc
 mount -n -t sysfs -o nosuid,nodev,noexec sysfs /sys
 mount -n -t tmpfs -o nosuid,nodev,mode=755,size=20% tmpfs /run

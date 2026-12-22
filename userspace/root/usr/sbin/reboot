@@ -2,6 +2,8 @@
 # reboot or poweroff. -f does it right away, without stopping anything
 case "$*" in
   "") ;;
+  # adb reboot <reason>. there are no reasons here, it's a normal reboot
+  "-- "*) set -- ;;
   -f) set -- --force ;;
   # runit's own ignores what it doesn't know
   *) echo "usage: ${0##*/} [-f]" >&2; exit 1 ;;
