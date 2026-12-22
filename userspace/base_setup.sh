@@ -72,7 +72,7 @@ useradd -G sudo -m -s /bin/bash "$USERNAME"
 echo "$USERNAME:$PASSWD" | chpasswd
 groupadd gpio
 groupadd gpu
-groupadd --system input
+groupadd input
 usermod -aG root,video,gpio,adm,gpu,audio,disk,dialout,netdev "$USERNAME"
 echo "$USERNAME ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
 

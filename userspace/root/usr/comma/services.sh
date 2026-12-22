@@ -79,7 +79,7 @@ function kill_all {
 }
 
 # wait_socket <path>
-# gives up after 5 s. the UI and the loggers also run without it, the others fail and start again
+# gives up after 5 s. the loggers also run without it, the others fail and start again
 function wait_socket {
   local i
   for i in {1..100}; do
@@ -119,8 +119,6 @@ function before_magic {
 }
 
 function before_comma {
-  # the UI only tries to connect once. it runs without, but then there's no Wi-Fi
-  wait_socket $DBUS
   ulimit -r 100  # realtime priority
   ulimit -e 30   # nice down to -10
   echo -500 > /proc/self/oom_score_adj
@@ -138,15 +136,8 @@ function before_ssh {
 }
 
 function before_dbus { mkdir -p /run/dbus; }
-function before_wpa_supplicant { wait_socket $DBUS; }
 function before_avahi-daemon { wait_socket $DBUS; }
 function before_avahi-ssh-publish { wait_socket /run/avahi-daemon/socket; }
-
-function before_NetworkManager {
-  wait_socket $DBUS
-  # the mounts are shared so that unmounting /data reaches the copy in its namespace too, or factory reset can't format it
-  mount --make-rshared /
-}
 
 function before_lte { /usr/comma/lte/lte.sh start; }
 function after_lte { timeout 5 /usr/comma/lte/lte.sh stop; }
@@ -186,14 +177,7 @@ run_service background root ssh /usr/sbin/sshd -D
 run_service background root param_watcher /usr/comma/param_watcher.sh
 run_service background root dbus dbus-daemon --system --nofork --nopidfile --syslog-only
 run_service background root wifi /usr/comma/wifi.sh
-run_service background root wpa_supplicant wpa_supplicant -u -s -O "DIR=/run/wpa_supplicant GROUP=netdev"
-# it only waits for udev to initialize a device if /sys is writable, as it wouldn't be in a container
-run_service background root NetworkManager unshare -m --propagation slave \
-  bash -c "mount -o remount,bind,ro /sys && exec NetworkManager --no-daemon"
-# libc asks one DNS server after the other and gives each 5 s, on every lookup, so a dead one makes everything slow. This asks
-# them all at once and takes the first answer. No cache: that goes by the wall clock, which jumps once the time is known
-run_service background root dns dnsmasq --keep-in-foreground --log-facility=- --conf-file=/dev/null \
-  --no-hosts --listen-address=127.0.0.1 --bind-interfaces --resolv-file=/run/dns-servers --all-servers --cache-size=0 --pid-file=
+run_service background root networkd /usr/bin/python3 -IB /usr/comma/networkd.py
 run_service background root lte sleep infinity
 run_service background comma modem /usr/bin/python3 -u /usr/comma/modem.py
 run_service background root timesync /usr/bin/python3 -IS /usr/comma/timesync.py

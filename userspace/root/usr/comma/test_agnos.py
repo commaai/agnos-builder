@@ -148,7 +148,7 @@ class TestAgnos(unittest.TestCase):
     background = "/sys/fs/cgroup/background"
     self.assertEqual(read(f"{background}/memory.max"), str(512 * 1024**2))
     self.assertEqual(read(f"{background}/pids.max"), "512")
-    self.assertEqual(read(f"{background}/NetworkManager/memory.max"), str(128 * 1024**2))
+    self.assertEqual(read(f"{background}/networkd/memory.max"), str(128 * 1024**2))
     self.assertEqual(run("sudo", "bash", "-c", "ulimit -Hn"), "524288")
     for path in ("/dev/pts", "/dev/shm", "/sys/kernel/debug", "/sys/fs/pstore"):
       self.assertTrue(os.path.ismount(path), path)
@@ -213,9 +213,6 @@ class TestAgnos(unittest.TestCase):
     for line in run("sudo", "ss", "-tulpnH").splitlines():
       local = line.split()[4]
       if local.startswith(("127.", "[::1]")):
-        continue
-      # what it asks the DNS servers from
-      if line.startswith("udp ") and '"dnsmasq"' in line and not local.endswith(":53"):
         continue
       self.assertTrue(any(f'"{p}"' in line for p in LISTENERS), line)
 

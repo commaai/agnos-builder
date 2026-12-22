@@ -28,8 +28,5 @@ rm -rf /usr/lib/udev /etc/udev /usr/lib/systemd /etc/systemd
 # runit's own, for a keyboard's ctrl-alt-del
 rm /etc/runit/ctrlaltdel
 
-# these write to resolv.conf beside dns.sh
-rm /etc/ppp/ip-{up,down}.d/0000usepeerdns
-
 # goes over loglevel=3 from the kernel cmdline, the serial console is slow enough that printing errors stalls boot
 rm /etc/sysctl.d/10-console-messages.conf
