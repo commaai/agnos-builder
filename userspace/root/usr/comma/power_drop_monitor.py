@@ -1,6 +1,5 @@
 #!/usr/bin/env python
 import ctypes
-import glob
 import os
 import time
 import smbus2
@@ -12,6 +11,7 @@ ALERT_VOLTAGE_THRESHOLD_mV = 4000
 POWER_ALERT_GPIO_PIN = 1264
 INA231_BUS = 0
 INA231_ADDRESS = 0x40
+INA231_BUS_VOLTAGE_REG = 0x02
 INA231_MASK_REG = 0x06
 INA231_LIMIT_REG = 0x07
 INA231_MASK_CONFIG = (1 << 12) # Bus undervoltage, not latching
@@ -44,27 +44,15 @@ def init_voltage_alert():
     bus.write_word_data(INA231_ADDRESS, INA231_MASK_REG, swap_word_bytes(INA231_MASK_CONFIG), force=True)
     bus.write_word_data(INA231_ADDRESS, INA231_LIMIT_REG, swap_word_bytes(int(ALERT_VOLTAGE_THRESHOLD_mV / INA231_BUS_VOLTAGE_LSB_mV)), force=True)
 
-def read_ina231(name):
-  # its number depends on the order the kernel finds things in
-  for path in glob.glob("/sys/class/hwmon/hwmon*/name"):  # not all have one
-    with open(path) as f:
-      if f.read().strip() != "ina231":
-        continue
-    with open(os.path.join(os.path.dirname(path), name)) as f:
-      return int(f.read())
-  raise FileNotFoundError("no ina231")
-
 def read_voltage_mV():
-  return read_ina231("in1_input")
+  with smbus2.SMBus(INA231_BUS) as bus:
+    return swap_word_bytes(bus.read_word_data(INA231_ADDRESS, INA231_BUS_VOLTAGE_REG, force=True)) * INA231_BUS_VOLTAGE_LSB_mV
 
-def read_current_mA():
-  return read_ina231("curr1_input")
-
-def update_param(stage, v_initial, i_initial, v_final, i_final):
+def update_param(stage, v_initial, v_final):
   try:
     os.umask(0)
     with open(os.open(PARAM_FILE, os.O_CREAT | os.O_WRONLY, 0o777), 'a') as f:
-      f.write(f"{stage} {datetime.datetime.now()}, ({v_initial=} mV, {i_initial=} mA) -> ({v_final=} mV, {i_final=} mA)\n")
+      f.write(f"{stage} {datetime.datetime.now()}, {v_initial=} mV -> {v_final=} mV\n")
       f.flush()
       os.fdatasync(f.fileno())
       os.fsync(f.fileno())
@@ -81,13 +69,12 @@ def perform_controlled_shutdown():
 
   # first, if this fails the screen has to stay on
   v_initial = read_voltage_mV()
-  i_initial = read_current_mA()
 
   prev_screen_power = get_screen_power()
   set_screen_power(False)
 
   try:
-    update_param("PREP", v_initial, i_initial, None, None)
+    update_param("PREP", v_initial, None)
 
     # Wait 100ms before checking voltage level again
     t = time.monotonic()
@@ -95,13 +82,12 @@ def perform_controlled_shutdown():
       time.sleep(0.01)
 
     v_now = read_voltage_mV()
-    i_now = read_current_mA()
     if v_now > ALERT_VOLTAGE_THRESHOLD_mV:
       printk("Voltage restored. Not shutting down!")
-      update_param("ABORT", v_initial, i_initial, v_now, i_now)
+      update_param("ABORT", v_initial, v_now)
       return
 
-    update_param("SHUTDOWN", v_initial, i_initial, v_now, i_now)
+    update_param("SHUTDOWN", v_initial, v_now)
 
     set_screen_power(False)
 
@@ -125,12 +111,10 @@ if __name__ == '__main__':
   f.read()
   while True:
     try:
-      events = po.poll(60000)
-      if events:
-        f.seek(0)
-        state_last = f.read().strip()
-        if int(state_last) == 0:
-          perform_controlled_shutdown()
+      po.poll(1000)
+      f.seek(0)
+      if int(f.read()) == 0:  # also if it still is, after a failed try
+        perform_controlled_shutdown()
     except Exception as e:
       printk(repr(e))
 
