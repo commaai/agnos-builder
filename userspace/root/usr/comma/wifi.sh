@@ -41,7 +41,7 @@ boot wlan /sys/kernel/boot_wlan/boot_wlan
     echo "modem: booted"
     exec sleep infinity
   ) &
-  wait
+  wait -n  # both run for good. if one doesn't, everything starts again
 ) &
 
-wait
+wait $!
