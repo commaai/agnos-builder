@@ -200,7 +200,13 @@ function set_restart_levels {
 
 function start_venus {
   wait_mount /firmware
+  wait_for $PARTITION_TIMEOUT restart_levels_set
+  # it can come after setup_devices' sweep
   wait_for $VIDEO_TIMEOUT [ -e /dev/video33 ]
+  chgrp video /dev/video3[23]
+  chmod 660 /dev/video3[23]
+  mkdir -p /dev/v4l/by-path
+  ln -sf ../../video33 /dev/v4l/by-path/platform-aa00000.qcom_vidc-video-index1
   # opening the node boots the venus encoder
   : < /dev/video33
 }
@@ -378,7 +384,6 @@ function setup_devices {
   ln -sf "../../${path##*/}" /dev/v4l/by-path/platform-soc:qcom_cam-req-mgr-video-index0
   path=$(ls -d /sys/devices/platform/cam_sync/video4linux/video*)
   ln -sf "../../${path##*/}" /dev/v4l/by-path/platform-cam_sync-video-index0
-  ln -sf ../../video33 /dev/v4l/by-path/platform-aa00000.qcom_vidc-video-index1
 
   return $ret
 }
