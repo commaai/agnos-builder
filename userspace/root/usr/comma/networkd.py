@@ -143,12 +143,14 @@ def read_keyfiles() -> list[tuple[str, configparser.ConfigParser | None]]:
 def hotspot_password() -> str:
   # everyone knows the default, so it's only for when there was no other
   hotspots = [cp for _, cp in read_keyfiles() if cp is None or is_hotspot(cp)]
+  if any(NETPLAN.glob("90-NM-*.yaml")):
+    hotspots.append(None)  # import_from_netplan() failed, it may be in there
   own = [p for cp in hotspots if cp is not None and (p := get_password(cp)) != DEFAULT_HOTSPOT_PASSWORD]
   if own or None not in hotspots:
     return own[-1] if own else DEFAULT_HOTSPOT_PASSWORD
   password = secrets.token_hex(8)
   with contextlib.suppress(OSError):  # /data is full
-    write_keyfile(new_keyfile("weedle", password, hotspot=True), f"{KEYFILE_DIR}/hotspot.nmconnection")
+    write_keyfile(new_keyfile("weedle", password, hotspot=True), f"{KEYFILE_DIR}/hotspot.nmconnection", 0)  # any other goes before it
   return password
 
 
@@ -396,7 +398,8 @@ def import_from_netplan():
       ipv4 = dict(cp["ipv4"])  # last, so we see if a file was cut off
       del cp["ipv4"]
       cp["ipv4"] = ipv4
-      write_keyfile(cp, f"{KEYFILE_DIR}/{netplan.name}", int(yaml.stat().st_mtime))  # keeps their order, our clock is still at 2024
+      if not os.path.exists(path := f"{KEYFILE_DIR}/{netplan.name}"):  # or the YAML is a leftover, and older
+        write_keyfile(cp, path, int(yaml.stat().st_mtime))  # keeps their order, our clock is still at 2024
       netplan.unlink()
       yaml.unlink()
     except (OSError, KeyError, ValueError, configparser.Error) as e:
