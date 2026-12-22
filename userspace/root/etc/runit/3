@@ -19,5 +19,5 @@ for fs in /data /cache; do
     sleep 0.1
   done
   # as good, if something is stuck in the kernel with a file open
-  mountpoint -q $fs && mount -o remount,ro $fs
+  ! mountpoint -q $fs || mount -o remount,ro $fs
 done
