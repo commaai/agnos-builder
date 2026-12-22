@@ -320,8 +320,11 @@ class Dhcp:
       self.ask(REQUEST, {50: p[16:20], 54: opts[54]}, xid=self.xid)
     elif kind == bytes([ACK]) and any(p[16:20]) and options.get(50, p[16:20]) == p[16:20]:
       lease = max(10, int.from_bytes(opts.get(51, b"\0\0\x0e\x10")[:4], "big"))
-      if not self.apply(ip, opts):
-        return  # asks again
+      if not self.apply(ip, opts):  # all of it or nothing
+        self.bound = ""
+        self.ask(DISCOVER, {}, delay=1)
+        flush(self.iface)
+        return
       self.expires = time.monotonic() + lease
       self.server = opts.get(54, b"\xff" * 4), sender[4]
       self.ask(REQUEST, {}, ip, delay=lease / 2)  # renews it
@@ -336,7 +339,6 @@ class Dhcp:
     net = ipaddress.ip_interface(f"{ip}/{int.from_bytes(opts.get(1, b'')[:4], 'big').bit_count() or 24}")
     if self.bound not in ("", ip):
       flush(self.iface)
-      self.bound = ""
     # the kernel's own route for the subnet would be at metric 0, ahead of all others
     ok = run("ip", "addr", "replace", str(net), "broadcast", "+", "dev", self.iface, "noprefixroute") and \
          run("ip", "route", "replace", str(net.network), "dev", self.iface, "src", ip, "metric", self.metric)
@@ -388,14 +390,15 @@ def import_from_netplan():
     run("netplan", "generate")
   for netplan in NETPLAN_KEYFILES.glob("netplan-NM-*.nmconnection"):
     cp = configparser.ConfigParser(interpolation=None, strict=False)
+    yaml = NETPLAN / f"90-NM-{netplan.name[11:47]}.yaml"  # by UUID
     try:
       parse_keyfile(cp, str(netplan))
       ipv4 = dict(cp["ipv4"])  # last, so we see if a file was cut off
       del cp["ipv4"]
       cp["ipv4"] = ipv4
-      write_keyfile(cp, f"{KEYFILE_DIR}/{netplan.name}")
+      write_keyfile(cp, f"{KEYFILE_DIR}/{netplan.name}", int(yaml.stat().st_mtime))  # keeps their order, our clock is still at 2024
       netplan.unlink()
-      (NETPLAN / f"90-NM-{netplan.name[11:47]}.yaml").unlink(missing_ok=True)  # by UUID
+      yaml.unlink()
     except (OSError, KeyError, ValueError, configparser.Error) as e:
       log.warning("%s stays with netplan: %r", netplan, e)
 
