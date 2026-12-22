@@ -1,2 +1,15 @@
 #!/bin/bash
-exec /usr/comma/service.sh background root /usr/sbin/rsyslogd -n -i NONE
+# Everything that logs waits for this, sudo and sshd too, so if it hangs it's killed and starts again.
+# The probe is an empty message, rsyslog ignores those. A busy one takes it in time, a hung one doesn't.
+exec /usr/comma/service.sh background root bash -c '
+  hangs() {
+    perl -MSocket -MErrno -e "socket S, AF_UNIX, SOCK_DGRAM, 0; setsockopt S, SOL_SOCKET, SO_SNDTIMEO, pack(q(l!2), 10, 0);
+      connect S, sockaddr_un(q(/dev/log)) or exit 1; exit !(!defined send(S, q(), 0) && \$!{EAGAIN})"
+  }
+  while sleep 5; kill -0 $$ 2> /dev/null; do
+    if hangs; then
+      echo "rsyslogd hangs, killing it" > /dev/kmsg
+      kill -KILL $$
+    fi
+  done &
+  exec /usr/sbin/rsyslogd -n -i NONE'
