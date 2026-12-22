@@ -256,7 +256,7 @@ function set_firmware_timeout {
 }
 
 function set_memory_limits {
-  # On 4.9, v2 can only do memory and process limits. /usr/comma/service.sh puts each service in one of these.
+  # On 4.9, v2 can only do memory and process limits. services.sh puts each service in one of these.
   mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 /sys/fs/cgroup
   mkdir -p /sys/fs/cgroup/{app/sessions,background}
   echo "+memory +pids" > /sys/fs/cgroup/cgroup.subtree_control

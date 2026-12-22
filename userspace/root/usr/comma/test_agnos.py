@@ -120,7 +120,7 @@ class TestAgnos(unittest.TestCase):
     # started by params, not on every device, stopped by the rack, and done once the clock is right
     skip = {"ssh", "adbd", "power_drop_monitor", "param_watcher", "timesync"}
     log = read_log()
-    for name in set(os.listdir("/etc/service")) - skip:
+    for name in set(glob.glob("*", root_dir="/etc/service")) - skip:
       with self.subTest(service=name):
         self.assertIsNotNone(service_pid(name))
         # comma is restarted by hand, and console after every login
@@ -149,7 +149,7 @@ class TestAgnos(unittest.TestCase):
       self.assertTrue(os.path.ismount(path), path)
 
   def test_background(self):
-    # service.sh and sv_log.sh put them there. everything else is the app's
+    # services.sh puts them there. everything else is the app's
     app = {"adbd", "comma", "console", "magic"}
     cpusets = "/dev/cpusets/background"
     self.assertEqual(read(f"{cpusets}/cpuset.cpus"), "0-1")

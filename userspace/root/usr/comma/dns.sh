@@ -1,8 +1,8 @@
 #!/bin/bash
 # dns.sh [<interface> [server]...]
-# Writes /run/dns-servers, what /etc/sv/dns asks: NetworkManager's servers, then those set here for an interface that it
+# Writes /run/dns-servers, what the dns service asks: NetworkManager's servers, then those set here for an interface that it
 # doesn't manage, like the modem's. NetworkManager calls this when its own change.
-# In /run/resolv.conf they come after /etc/sv/dns, for when that isn't running or passes on a server's failure. libc only
+# In /run/resolv.conf they come after that one, for when that isn't running or passes on a server's failure. libc only
 # uses the first three, so the first server of each network comes before the others.
 exec 9> /run/dns-lock
 flock 9

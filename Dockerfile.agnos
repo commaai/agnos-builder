@@ -50,7 +50,7 @@ FROM agnos-base AS agnos
 COPY --from=agnos-compiler-adbd /tmp/agnos/adbd /usr/comma/adbd
 COPY --from=agnos-compiler-adbd /tmp/adbd-build/packages/modules/adb/NOTICE /usr/share/doc/adbd/NOTICE
 
-# /etc/sv/modem runs the packaged modem.py (AT + IPv4 PPP).
+# services.sh runs the packaged modem.py (AT + IPv4 PPP).
 # NetworkManager still requires libmm-glib0 for Wi-Fi/Ethernet operation.
 RUN apt-get update && \
     apt-get install -yq --no-install-recommends \
@@ -113,10 +113,10 @@ RUN clang -O2 -o /home/$USERNAME/power_burn_max /tmp/agnos/power_burn_max.c \
     -lpthread && rm /tmp/agnos/power_burn_max.c \
     && chown $USERNAME: /home/$USERNAME/power_burn_max
 
-# Setup services
-COPY ./userspace/services.sh /tmp/agnos
-RUN --mount=type=bind,source=userspace/root/etc/sv,target=/tmp/agnos/sv \
-    /tmp/agnos/services.sh $(ls /tmp/agnos/sv)
+# wpa_supplicant has to run with other options, see services.sh
+RUN rm /usr/share/dbus-1/system-services/fi.w1.wpa_supplicant1.service
+# Promote SSH sessions, leaving the listening daemon in the background.
+RUN echo "session optional pam_exec.so /usr/comma/run_in_app_group.sh" >> /etc/pam.d/sshd
 
 # Prefer ipv4 over ipv6
 RUN echo "precedence ::ffff:0:0/96 100" >> /etc/gai.conf

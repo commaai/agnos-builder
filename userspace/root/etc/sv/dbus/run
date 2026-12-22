@@ -1,6 +1,0 @@
-#!/bin/bash
-exec 2>&1
-mkdir -p /run/dbus
-rm -f /run/dbus/system_bus_socket
-export OOM_SCORE_ADJ=-900
-exec /usr/comma/service.sh background root /usr/bin/dbus-daemon --system --nofork --nopidfile

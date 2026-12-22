@@ -1,4 +1,0 @@
-#!/bin/bash
-exec 2>&1
-# turns the modem on, finish turns it off
-exec /usr/comma/service.sh background root bash -c "/usr/comma/lte/lte.sh start; exec sleep infinity"

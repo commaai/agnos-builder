@@ -1,3 +1,0 @@
-#!/bin/bash
-/usr/comma/sv_finish.sh "$@"
-exec timeout 5 /usr/comma/lte/lte.sh stop

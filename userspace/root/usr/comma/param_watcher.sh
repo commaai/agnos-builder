@@ -26,7 +26,7 @@ function set_adb {
 # stop <service>
 function stop {
   # sv doesn't know about one whose runsv died, but it's still in the cgroup. ssh sessions aren't
-  sv force-stop "$1" && (cd "/etc/sv/$1" && /usr/comma/sv_finish.sh)
+  sv force-stop "$1" && /usr/comma/services.sh finish "$1"
 }
 
 function setup_gadget {
@@ -58,7 +58,7 @@ function watch {
     { read -r value < "/data/params/d/$1"; } 2> /dev/null
     # also if it's on and the service isn't
     state=
-    { read -r state < "/run/sv/$3/stat"; } 2> /dev/null
+    { read -r state < "/run/service/$3/supervise/stat"; } 2> /dev/null
     # nothing to do if only this was restarted, and set_adb would unplug USB
     [ "$last$value$state" = unset1run ] && last=1
     if [ "$value" != "$last" ] || [ "$value$state" = 1down ]; then

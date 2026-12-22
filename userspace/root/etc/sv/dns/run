@@ -1,6 +1,0 @@
-#!/bin/bash
-exec 2>&1
-# libc asks one DNS server after the other and gives each 5 s, on every lookup, so a dead one makes everything slow. This asks
-# them all at once and takes the first answer. No cache: that goes by the wall clock, which jumps once the time is known
-exec /usr/comma/service.sh background root /usr/sbin/dnsmasq --keep-in-foreground --log-facility=- --conf-file=/dev/null \
-  --no-hosts --listen-address=127.0.0.1 --bind-interfaces --resolv-file=/run/dns-servers --all-servers --cache-size=0 --pid-file=

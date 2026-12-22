@@ -1,8 +1,0 @@
-#!/bin/bash
-exec 2>&1
-until [ -S /run/dbus/system_bus_socket ]; do sleep 0.1; done
-# NetworkManager only waits for udev to initialize a device if /sys is writable, as it wouldn't be in a container
-# the mounts are shared so that unmounting /data reaches the copy in there too, or factory reset can't format it
-mount --make-rshared /
-exec /usr/comma/service.sh background root unshare -m --propagation slave \
-  bash -c "mount -o remount,bind,ro /sys && exec /usr/sbin/NetworkManager --no-daemon"

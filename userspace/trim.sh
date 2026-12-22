@@ -23,7 +23,7 @@ rm -f "$lib"/libgallium-*.so "$lib"/libEGL_mesa.so* "$lib"/libGLX_mesa.so*
 rm -rf "$lib"/dri "$lib"/gbm
 rm /usr/share/glvnd/egl_vendor.d/50_mesa.json
 
-# nothing reads these, see boot.sh and /etc/sv
+# nothing reads these, see boot.sh and services.sh
 rm -rf /usr/lib/udev /etc/udev /usr/lib/systemd /etc/systemd
 # runit's own, for a keyboard's ctrl-alt-del
 rm /etc/runit/ctrlaltdel

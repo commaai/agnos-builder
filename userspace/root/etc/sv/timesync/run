@@ -1,4 +1,0 @@
-#!/bin/bash
-exec 2>&1
-# it ends once the clock is right, anything else is a crash and starts it again
-/usr/comma/service.sh background root /usr/bin/python3 -IS /usr/comma/timesync.py && exec sv down .

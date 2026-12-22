@@ -1,5 +1,5 @@
 #!/bin/bash
-# pam_exec in sshd: the daemon stays in the background (see /usr/comma/service.sh), the session it forks
+# pam_exec in sshd: the daemon stays in the background (see services.sh), the session it forks
 # moves into the app's group, which has every core.
 [ "$PAM_TYPE" = open_session ] || exit 0
 
