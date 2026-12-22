@@ -6,7 +6,7 @@ RAW_MODEL=$(tr -d '\0' < /sys/firmware/devicetree/base/model)
 MODEL=$(echo "$RAW_MODEL" | sed 's/comma //g' | awk '{print $1}')
 [ -z "$MODEL" ] && MODEL="unknown"
 
-ALIAS_FILE="/data/params/d_tmp/ApiCache_Device"
+ALIAS_FILE="/data/params/d/ApiCache_Device"
 ALIAS=$(jq -e -r '.alias // empty' "$ALIAS_FILE" 2>/dev/null | grep -E '\S' || echo "$RAW_MODEL")
 ALIAS=$(jq -nr --arg alias "$ALIAS" '$alias | @html')  # it can have & or < in it
 

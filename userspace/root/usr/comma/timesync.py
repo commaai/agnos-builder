@@ -119,7 +119,7 @@ def main():
         return
     time.sleep(max(0, start + wait - time.monotonic()))
     # faster while the clock is wrong and nobody answers: setup waits for it once there's internet
-    wait = min(wait * 1.5, 30 if answer or time.time() > MIN_TIME else 5)
+    wait = min(wait * 1.5, 30 if time.time() > MIN_TIME else 5)
 
 
 if __name__ == "__main__":
