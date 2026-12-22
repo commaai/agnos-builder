@@ -119,7 +119,7 @@ function mount_var {
   # the rest of /var, enough for services and apt to be happy
   ln -s ../run /var/run
   ln -s ../run/lock /var/lock
-  mkdir -p /var/{cache,lib/dpkg,lib/NetworkManager,spool/cron/atjobs}
+  mkdir -p /var/{cache,lib/dpkg,spool/cron/atjobs}
   touch /var/lib/dpkg/{lock-frontend,status}
   mkdir -m 1777 /var/tmp
   mkdir -m 3777 /var/crash
