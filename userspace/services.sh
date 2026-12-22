@@ -37,6 +37,9 @@ systemctl disable fstrim.timer
 systemctl disable motd-news.service
 systemctl disable motd-news.timer
 systemctl disable systemd-pstore.service
+# boot.sh does what these do
+systemctl disable apport.service
+systemctl mask systemd-sysctl.service
 systemctl mask systemd-backlight@.service
 systemctl mask alsa-restore.service
 

@@ -22,7 +22,7 @@ apt-get install --no-install-recommends -yq \
     dnsmasq-base \
     gdb \
     git \
-    iptables-persistent \
+    iptables \
     iputils-ping \
     jq \
     kmod \
@@ -56,10 +56,16 @@ groupadd gpu
 usermod -aG root,video,gpio,adm,gpu,audio,disk,dialout,systemd-journal,netdev "$USERNAME"
 echo "$USERNAME ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
 
-# Kernel and scheduling settings.
-echo "net.ipv4.conf.all.rp_filter = 2" >> /etc/sysctl.conf
-echo "vm.dirty_expire_centisecs = 200" >> /etc/sysctl.conf
-echo "kernel.sched_boost = 1" >> /etc/sysctl.conf
+# Kernel and scheduling settings. not in /etc/sysctl.conf: systemd links that into sysctl.d, so sysctl would read it twice,
+# and the kernel refuses to set sched_boost again
+rm /etc/sysctl.d/10-bufferbloat.conf  # this kernel doesn't have fq_codel, and sysctl fails if one doesn't exist
+echo "net.ipv4.conf.all.rp_filter = 2" >> /etc/sysctl.d/99-comma.conf
+echo "vm.dirty_expire_centisecs = 200" >> /etc/sysctl.d/99-comma.conf
+echo "kernel.sched_boost = 1" >> /etc/sysctl.d/99-comma.conf
+# native crashes go to apport, for openpilot's tombstoned. its own way to set this takes a slow Python start
+echo "kernel.core_pattern = |/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -F%F -- %E" >> /etc/sysctl.d/99-comma.conf
+echo "kernel.core_pipe_limit = 10" >> /etc/sysctl.d/99-comma.conf
+echo "fs.suid_dumpable = 2" >> /etc/sysctl.d/99-comma.conf
 echo "$USERNAME - rtprio 100" >> /etc/security/limits.conf
 echo "$USERNAME - nice -10" >> /etc/security/limits.conf
 
