@@ -45,9 +45,10 @@ function run {
 }
 
 function finish {
-  echo "exited: code $CODE, signal $SIGNAL"
   kill_all "/sys/fs/cgroup/$1/$3"
   hook after
+  # last, this blocks if the log hangs
+  echo "exited: code $CODE, signal $SIGNAL"
 }
 
 # to the log under the service's name, see /etc/rsyslog.conf
@@ -154,7 +155,7 @@ function before_ssh {
 }
 
 function before_lte { /usr/comma/lte/lte.sh start; }
-function after_lte { timeout 5 /usr/comma/lte/lte.sh stop; }
+function after_lte { timeout 5 /usr/comma/lte/lte.sh stop > /dev/null; }
 
 # also if it was killed
 function after_modem { rm -f /dev/shm/modem /dev/shm/modem.dns; }
