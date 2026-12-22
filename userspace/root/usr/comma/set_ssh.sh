@@ -6,5 +6,6 @@ if [ "$1" == "1" ]; then
   sv up ssh
 else
   echo "Disabling SSH"
-  sv down ssh
+  # sv doesn't know about an sshd whose runsv died, but it's still in the cgroup. sessions aren't
+  sv stop ssh && cd /etc/sv/ssh && /usr/comma/sv_finish.sh
 fi

@@ -59,6 +59,6 @@ if [ "$1" == "1" ]; then
 else
   echo "Disabling ADB"
 
-  # waits for it, adbd binds the gadget as long as it runs
-  sv stop adbd && stop
+  # adbd binds the gadget as long as it runs. sv doesn't know about one whose runsv died, but it's still in the cgroup
+  sv stop adbd && cd /etc/sv/adbd && /usr/comma/sv_finish.sh && stop
 fi

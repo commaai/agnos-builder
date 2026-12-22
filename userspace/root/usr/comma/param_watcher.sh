@@ -14,7 +14,8 @@ function watch {
     # nothing to do if only this was restarted, and set_adb.sh would unplug USB
     [ "$last$value$state" = unset1run ] && last=1
     if [ "$value" != "$last" ] || [ "$value$state" = 1down ]; then
-      "$3" "$value" && last=$value
+      # a failed one can still have done something, so whatever comes next is a change
+      "$3" "$value" && last=$value || last=failed
     fi
     sleep 1
   done
