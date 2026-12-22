@@ -202,6 +202,9 @@ class TestAgnos(unittest.TestCase):
       local = line.split()[4]
       if local.startswith(("127.", "[::1]")):
         continue
+      # what it asks the DNS servers from
+      if line.startswith("udp ") and '"dnsmasq"' in line and not local.endswith(":53"):
+        continue
       self.assertTrue(any(f'"{p}"' in line for p in LISTENERS), line)
 
   def test_no_previous_panics(self):
