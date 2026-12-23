@@ -26,6 +26,7 @@ Build: agnos-builder <commit link>
   - [ ] 10/10 cold boots
   - [ ] 10/10 warm boots
   - [ ] 10/10 warm boots after a reboot in the first 10 s of the last one
+- [ ] Reboots by itself after a kernel panic, with the log in `/sys/fs/pstore`: `echo c | sudo tee /proc/sysrq-trigger`
 - [ ] [`test_onroad`](https://github.com/commaai/openpilot/blob/master/openpilot/selfdrive/test/test_onroad.py) passes 20/20
 - [ ] Wi-Fi: lists networks and connects
 - [ ] Modem sees the SIM and a cell tower, no data plan needed: `/dev/shm/modem` has an `iccid` and a `signal_strength`
