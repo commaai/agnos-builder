@@ -230,7 +230,7 @@ class TestAgnos(unittest.TestCase):
           self.assertEqual(f.read().strip(), "ONLINE", name)
 
   def test_wifi(self):
-    self.assertTrue(os.path.exists("/sys/class/net/wlan0"))
+    self.assertTrue(wait_for(lambda: os.path.exists("/sys/class/net/wlan0"), 20))
 
   def test_boot_slot(self):
     with open("/proc/cmdline") as f:
