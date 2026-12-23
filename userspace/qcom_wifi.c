@@ -332,7 +332,7 @@ static void wlfw_setup(uint32_t node, uint32_t port) {
   m = (struct qmi){.id = 0x24};  // capabilities, it answers once it's ready for the file
   uint16_t ret = wlfw_request(fd, &m);
   if (ret == 0x77) {
-    // The chip was interrupted while it started, see /etc/runit/3. The next boot has Wi-Fi again.
+    // A crash interrupted the chip while it started, and it kept its power. A normal reboot turns that off and on.
     // Restarting the modem can bring it back too, but it can also freeze the device
     printf("the Wi-Fi chip's clock didn't start\n");
     close(fd);
