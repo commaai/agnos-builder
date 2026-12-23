@@ -514,7 +514,7 @@ class Networkd:
     # Join what the last scan of the UI found without another one
     conf.write_text(f"ctrl_interface=DIR={os.path.dirname(CTRL_PATH)} GROUP=netdev\np2p_disabled=1\n" +
                     "autoscan=exponential:2:10\ndisable_scan_offload=1\nscan_res_valid_for_connect=15\n")
-    run("wpa_supplicant", "-B", "-s", "-D", "nl80211", "-i", IFACE, "-c", str(conf))  # -s: to the journal
+    run("wpa_supplicant", "-B", "-s", "-D", "nl80211", "-i", IFACE, "-c", str(conf))  # -s: to syslog
     self.ctrl = WpaCtrl()
     self.running = True
     for ssid, (path, cp) in {keyfile_ssid(cp): (path, cp) for path, cp in read_keyfiles() if cp is not None and not is_hotspot(cp)}.items():

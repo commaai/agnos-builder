@@ -26,6 +26,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define AF_MSM_IPC 27
@@ -282,6 +283,7 @@ static void tftp(void) {
 
 // *** WLFW: the Wi-Fi board data. From the kernel's drivers/soc/qcom/wlan_firmware_service_v01.h ***
 
+enum { RESTART_MODEM = 2 };  // exit code
 static bool wlfw_ready;  // the driver has given the firmware memory
 
 static void wlfw_recv(int fd, struct qmi *m) {
@@ -349,6 +351,13 @@ static void wlfw_setup(uint32_t node, uint32_t port) {
     qmi_put(&m, 0x01, &(uint8_t){0}, 1);
     ret = wlfw_request(fd, &m);
   }
+  if (ret == 0x77) {  // the chip's clock didn't start. it does after a power cycle
+    printf("no clock, restarting the modem\n");
+    struct timespec up;
+    clock_gettime(CLOCK_BOOTTIME, &up);
+    sleep(up.tv_sec < 480 ? up.tv_sec / 8 : 60);  // less and less often, the chip can be broken
+    exit(RESTART_MODEM);
+  }
   if (ret != 0 && ret != 90) errx(1, "%s: error %d", path, ret);  // 90: it already has the file
   close(fd);
   printf("sent %s\n", path);
@@ -403,7 +412,9 @@ int main(void) {
   // When we end, the kernel closes our files before it kills them.
   // https://github.com/commaai/agnos-kernel-sdm845/blob/8b0e4d289b246a5cc1b0484b25a3f9f8d4772544/drivers/soc/qcom/subsystem_restart.c#L1215-L1251
   if ((modem_fd = open("/dev/subsys_modem", O_RDONLY)) < 0) err(1, "/dev/subsys_modem");
-  for (pid_t pid; (pid = wait(NULL)) > 0;) {
+  int status;
+  for (pid_t pid; (pid = wait(&status)) > 0;) {
+    if (WIFEXITED(status) && WEXITSTATUS(status) == RESTART_MODEM) return 1;  // runit starts us again
     for (int i = 0; i < 4; i++) {
       if (pids[i] != pid) continue;
       sleep(1);

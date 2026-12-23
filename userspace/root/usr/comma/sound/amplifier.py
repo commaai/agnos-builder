@@ -156,6 +156,7 @@ if __name__ == "__main__":
 
   if model in CONFIGS:
     amp = Amplifier()
-    amp.initialize_configuration(model)
+    if not amp.initialize_configuration(model):
+      raise SystemExit(1)
   else:
     print(f"Skipping, no config for {model}")

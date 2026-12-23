@@ -42,7 +42,7 @@ def parse(response, cookie, round_trip):
   """Returns how wrong the time can be and the time, None if the answer is no good."""
   if len(response) != 48:
     return None
-  flags, stratum, delay, dispersion, origin, receive, transmit = struct.unpack("!BB2xiI12x8sQQ", response)
+  flags, stratum, delay, dispersion, origin, receive, transmit = struct.unpack("!BB2xII12x8sQQ", response)
   held = (transmit - receive) / 2**32
   # half of the time on the network is taken as the way back
   error = (round_trip - held) / 2
@@ -119,7 +119,7 @@ def main():
         return
     time.sleep(max(0, start + wait - time.monotonic()))
     # faster while the clock is wrong and nobody answers: setup waits for it once there's internet
-    wait = min(wait * 1.5, 30 if time.time() > MIN_TIME else 5)
+    wait = min(wait * 1.5, 30 if MIN_TIME < time.time() < MAX_TIME else 5)
 
 
 if __name__ == "__main__":

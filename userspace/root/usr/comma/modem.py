@@ -144,16 +144,16 @@ class PPPSession:
   def __init__(self):
     self._proc: subprocess.Popen | None = None
     self._fails = 0
-    self._peer = ""
+    self._route = None
 
   def start(self):
     self._proc = subprocess.Popen(PPPD_CMD, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    self._peer = ""
+    self._route = None
     logging.info(f"PPP dialing CID {DIAL_CID}")
 
   def kill(self):
     subprocess.run(["sudo", "killall", "-9", "pppd"], capture_output=True)
-    self._peer = ""
+    self._route = None
 
   @staticmethod
   def reset_data_port():
@@ -183,10 +183,10 @@ class PPPSession:
     return self._fails
 
   def maybe_install_routes(self, ip: str, peer: str) -> bool:
-    """Install routes if peer changed, returns if they're there. Kills the session on failure so the state machine reconnects."""
+    """Install routes if they changed, returns if they're there. Kills the session on failure so the state machine reconnects."""
     if not peer:
       return False
-    if peer == self._peer:
+    if (ip, peer) == self._route:
       return True
     try:
       IPv4Address(ip)
@@ -209,7 +209,7 @@ class PPPSession:
         self.kill()
         return False
     logging.info(f"route set up for {ip} via {peer}")
-    self._peer = peer
+    self._route = (ip, peer)
     return True
 
   def install_dns(self, dns_servers: list[str]) -> None:
@@ -420,13 +420,16 @@ class Modem:
     if not all(c in string.hexdigits for c in iccid):
       iccid = ""
 
-    imsi = first_line("AT+CIMI")
-    mcc_mnc = imsi[:6] if imsi.isdigit() and len(imsi) >= 6 else ""
-
+    mcc_mnc = self._read_mcc_mnc()
     modem_version = first_line("AT+GMR")
 
     logging.info(f"imei={imei} iccid={iccid} mcc_mnc={mcc_mnc} ver={modem_version}")
     return {"imei": imei, "iccid": iccid, "mcc_mnc": mcc_mnc, "modem_version": modem_version}
+
+  def _read_mcc_mnc(self) -> str:
+    r = self._at("AT+CIMI")
+    imsi = r[0].strip() if r else ""
+    return imsi[:6] if imsi.isdigit() and len(imsi) >= 6 else ""
 
   def _do_searching(self):
     v = self._atv("AT+CREG?", "+CREG:")
@@ -476,6 +479,8 @@ class Modem:
     if iccid and iccid != self.S["iccid"]:
       logging.warning(f"iccid changed: {self.S['iccid']} -> {iccid}")
       return True
+    if not self.S["mcc_mnc"] and (mcc_mnc := self._read_mcc_mnc()):  # the SIM was still busy
+      self._publish_state(mcc_mnc=mcc_mnc)
     new_apn = self._read_param("GsmApn")
     if new_apn != self._apn:
       logging.info(f"GsmApn changed: '{self._apn}' -> '{new_apn}'")

@@ -32,7 +32,7 @@ handle_setup_keys () {
   if [[ ! -s /data/params/d/GithubSshKeys && ! -e /data/continue.sh ]]; then
     if [ ! -e /data/params/d ]; then
       mkdir -p /data/params/d_tmp
-      ln -s /data/params/d_tmp /data/params/d
+      ln -sfn /data/params/d_tmp /data/params/d
     fi
 
     echo -n 1 > /data/params/d/AdbEnabled
