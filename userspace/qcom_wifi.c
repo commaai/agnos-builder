@@ -205,6 +205,9 @@ static void locator(void) { qmi_serve(ipc_serve(0x40, 0x101), locator_handle); }
 
 #define WLAN_FW "/firmware/image/wlanmdsp.mbn"
 
+// ms. The modem answers within 20. If something got lost it starts over when we give up
+#define TFTP_TIMEOUT 1000
+
 enum { WRQ = 2, DATA = 3, ACK = 4, ERROR = 5, OACK = 6 };
 
 // Returns if it worked, or the other end has to be told
@@ -238,7 +241,7 @@ static bool tftp_send(int fd, int file, char *req, char *end) {
   struct ipc_addr from;
   // it writes a file to see if we work, but never reads it
   for (ssize_t n = 4 + blksize; is_write && n == 4 + blksize;) {
-    if ((n = ipc_recv(fd, &p, sizeof(p), &from, 5000)) < 4) return false;
+    if ((n = ipc_recv(fd, &p, sizeof(p), &from, TFTP_TIMEOUT)) < 4) return false;
     p.op = htons(ACK);
     send(fd, &p, 4, 0);
   }
@@ -246,7 +249,7 @@ static bool tftp_send(int fd, int file, char *req, char *end) {
   // the last block is the one that isn't full
   long last = rsize / blksize + 1, acked = 0;
   while (!is_write && acked < last) {
-    if (ipc_recv(fd, &p, sizeof(p), &from, 5000) < 4) return false;
+    if (ipc_recv(fd, &p, sizeof(p), &from, TFTP_TIMEOUT) < 4) return false;
     if (p.op != htons(ACK)) break;  // it only wanted the size
     uint16_t more = ntohs(p.block) - acked;
     if (more > wsize) continue;  // an old one
