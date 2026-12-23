@@ -333,6 +333,15 @@ static void wlfw_setup(uint32_t node, uint32_t port) {
 
   m = (struct qmi){.id = 0x24};  // capabilities, it answers once it's ready for the file
   uint16_t ret = wlfw_request(fd, &m);
+  if (ret == 0x77) {  // the chip's clock didn't start. It needs a power cycle, and its driver does the first half at this error
+    printf("no clock, restarting the modem\n");
+    struct timespec up;
+    clock_gettime(CLOCK_BOOTTIME, &up);
+    // Not at once: the driver leaves the power on if the modem is already down.
+    // And less and less often, the chip can be broken
+    sleep(up.tv_sec < 480 ? 1 + up.tv_sec / 8 : 60);
+    exit(RESTART_MODEM);
+  }
   for (uint32_t seg = 0, pos = 0; ret == 0 && pos < size; seg++) {
     struct { uint16_t len; uint8_t data[6144]; } d = {.len = size - pos < 6144 ? size - pos : 6144};
     memcpy(d.data, bdf + pos, d.len);
@@ -350,13 +359,6 @@ static void wlfw_setup(uint32_t node, uint32_t port) {
     m = (struct qmi){.id = 0x26};
     qmi_put(&m, 0x01, &(uint8_t){0}, 1);
     ret = wlfw_request(fd, &m);
-  }
-  if (ret == 0x77) {  // the chip's clock didn't start. it does after a power cycle
-    printf("no clock, restarting the modem\n");
-    struct timespec up;
-    clock_gettime(CLOCK_BOOTTIME, &up);
-    sleep(up.tv_sec < 480 ? up.tv_sec / 8 : 60);  // less and less often, the chip can be broken
-    exit(RESTART_MODEM);
   }
   if (ret != 0 && ret != 90) errx(1, "%s: error %d", path, ret);  // 90: it already has the file
   close(fd);

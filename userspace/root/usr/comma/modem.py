@@ -479,7 +479,8 @@ class Modem:
     if iccid and iccid != self.S["iccid"]:
       logging.warning(f"iccid changed: {self.S['iccid']} -> {iccid}")
       return True
-    if not self.S["mcc_mnc"] and (mcc_mnc := self._read_mcc_mnc()):  # the SIM was still busy
+    # the SIM was still busy. without a registration it can be one that never gives it
+    if not self.S["mcc_mnc"] and self.S["registration"] in ("home", "roaming") and (mcc_mnc := self._read_mcc_mnc()):
       self._publish_state(mcc_mnc=mcc_mnc)
     new_apn = self._read_param("GsmApn")
     if new_apn != self._apn:
