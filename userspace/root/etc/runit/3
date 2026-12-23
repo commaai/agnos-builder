@@ -1,9 +1,9 @@
 #!/bin/bash
 # Shutdown. runit reboots or powers off when this is done
 PATH=/usr/sbin:/usr/bin
-# Don't interrupt the Wi-Fi chip's start: it can keep its power through a reboot, and then the next boot has no Wi-Fi
-# at first, or freezes. It's done ~8 s after the kernel started, and ~16 s if it needed a second try, see qcom_wifi.c
-while [ ! -e /sys/class/net/wlan0 ] && [ "$(cut -d. -f1 /proc/uptime)" -lt 20 ]; do
+# Don't interrupt the Wi-Fi chip while it starts, ~8 s after the kernel did: it can keep its power through a reboot,
+# and then there's no Wi-Fi on the next boot
+while [ ! -e /sys/class/net/wlan0 ] && [ "$(cut -d. -f1 /proc/uptime)" -lt 15 ]; do
   sleep 0.1
 done
 # networkd before qcom_wifi, so access points still hear that we leave. param_watcher would start ssh and adb again,

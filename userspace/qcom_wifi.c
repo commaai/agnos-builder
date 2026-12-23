@@ -26,7 +26,6 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
-#include <time.h>
 #include <unistd.h>
 
 #define AF_MSM_IPC 27
@@ -283,7 +282,6 @@ static void tftp(void) {
 
 // *** WLFW: the Wi-Fi board data. From the kernel's drivers/soc/qcom/wlan_firmware_service_v01.h ***
 
-enum { RESTART_MODEM = 2 };  // exit code
 static bool wlfw_ready;  // the driver has given the firmware memory
 
 static void wlfw_recv(int fd, struct qmi *m) {
@@ -333,14 +331,12 @@ static void wlfw_setup(uint32_t node, uint32_t port) {
 
   m = (struct qmi){.id = 0x24};  // capabilities, it answers once it's ready for the file
   uint16_t ret = wlfw_request(fd, &m);
-  if (ret == 0x77) {  // the chip's clock didn't start. It needs a power cycle, and its driver does the first half at this error
-    printf("no clock, restarting the modem\n");
-    struct timespec up;
-    clock_gettime(CLOCK_BOOTTIME, &up);
-    // Not at once: the driver leaves the power on if the modem is already down.
-    // And less and less often, the chip can be broken
-    sleep(up.tv_sec < 480 ? 1 + up.tv_sec / 8 : 60);
-    exit(RESTART_MODEM);
+  if (ret == 0x77) {
+    // The chip was interrupted while it started, see /etc/runit/3. The next boot has Wi-Fi again.
+    // Restarting the modem can bring it back too, but it can also freeze the device
+    printf("the Wi-Fi chip's clock didn't start\n");
+    close(fd);
+    return;
   }
   for (uint32_t seg = 0, pos = 0; ret == 0 && pos < size; seg++) {
     struct { uint16_t len; uint8_t data[6144]; } d = {.len = size - pos < 6144 ? size - pos : 6144};
@@ -414,9 +410,7 @@ int main(void) {
   // When we end, the kernel closes our files before it kills them.
   // https://github.com/commaai/agnos-kernel-sdm845/blob/8b0e4d289b246a5cc1b0484b25a3f9f8d4772544/drivers/soc/qcom/subsystem_restart.c#L1215-L1251
   if ((modem_fd = open("/dev/subsys_modem", O_RDONLY)) < 0) err(1, "/dev/subsys_modem");
-  int status;
-  for (pid_t pid; (pid = wait(&status)) > 0;) {
-    if (WIFEXITED(status) && WEXITSTATUS(status) == RESTART_MODEM) return 1;  // runit starts us again
+  for (pid_t pid; (pid = wait(NULL)) > 0;) {
     for (int i = 0; i < 4; i++) {
       if (pids[i] != pid) continue;
       sleep(1);
