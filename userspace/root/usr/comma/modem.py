@@ -408,8 +408,8 @@ class Modem:
 
   def _read_identity(self):
     def first_line(cmd):
-      r = self._at(cmd)
-      return r[0].strip() if r else ""
+      # a +QSIMSTAT can come at any time
+      return next((l.strip() for l in self._at(cmd) if not l.startswith("+")), "")
 
     imei = first_line("AT+CGSN")
     if not (imei.isdigit() and 14 <= len(imei) <= 17):  # 3GPP TS 23.003
