@@ -91,7 +91,7 @@ RUN --mount=type=bind,source=userspace/root,target=/tmp/agnos/root \
 RUN tic -x -o /usr/share/terminfo /usr/share/terminfo/ghostty.terminfo && \
     rm /usr/share/terminfo/ghostty.terminfo
 # The standalone apps share their Python runtime and native libraries.
-RUN tar -xJf /usr/comma/agnos-apps.tar.xz -C /usr/comma && \
+RUN tar -xJf /usr/comma/agnos-apps.tar.xz -C /usr/comma --no-same-permissions && \
     rm /usr/comma/agnos-apps.tar.xz && \
     for app in setup reset updater; do ln -sfn agnos-apps/$app /usr/comma/$app; done
 COPY ./userspace/root/home/$USERNAME/.config/ /root/.config

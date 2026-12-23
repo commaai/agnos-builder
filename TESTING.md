@@ -25,6 +25,7 @@ Build: agnos-builder <commit link>
 - [ ] [`/usr/comma/test_agnos.py`](userspace/root/usr/comma/test_agnos.py) passes after every boot
   - [ ] 10/10 cold boots
   - [ ] 10/10 warm boots
+  - [ ] 10/10 warm boots after a reboot in the first 10 s of the last one
 - [ ] [`test_onroad`](https://github.com/commaai/openpilot/blob/master/openpilot/selfdrive/test/test_onroad.py) passes 20/20
 - [ ] Wi-Fi: lists networks and connects
 - [ ] Modem sees the SIM and a cell tower, no data plan needed: `/dev/shm/modem` has an `iccid` and a `signal_strength`

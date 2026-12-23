@@ -229,6 +229,9 @@ class TestAgnos(unittest.TestCase):
         with open(f"{d}/state") as f:
           self.assertEqual(f.read().strip(), "ONLINE", name)
 
+  def test_wifi(self):
+    self.assertTrue(os.path.exists("/sys/class/net/wlan0"))
+
   def test_boot_slot(self):
     with open("/proc/cmdline") as f:
       slot = f.read().split("androidboot.slot_suffix=")[1].split()[0]
@@ -278,6 +281,8 @@ class TestAgnos(unittest.TestCase):
   def test_screen_calibration(self):
     log = read_log()
     if "mici" in read("/sys/firmware/devicetree/base/model"):
+      if not os.path.exists("/persist/comma/dwo_gamma_curves"):
+        self.skipTest("not calibrated in the factory")
       self.assertTrue("Successfully setup screen calibration" in log, "magic didn't set the gamma curves")
     else:
       self.assertTrue("Successfully setup color correction" in log, "magic didn't set the color correction")

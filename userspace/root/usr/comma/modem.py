@@ -46,8 +46,8 @@ AT_INIT = [
   "AT+CMEE=1",  # numeric +CME ERROR codes on failures (per 3GPP 27.007)
   "ATX4",       # extended result codes: busy + dial tone detection, line speed in CONNECT
   "AT&C1",      # DCD pin follows carrier state (V.250 default)
-  "AT+CREG=2",  # registration URCs include location info
-  "AT+CGREG=2", # GPRS registration URCs include location info
+  "AT+CREG=0",  # no registration URCs, they'd end up in the answers to other commands
+  "AT+CGREG=0",
 ]
 CREG = {0: "not_registered", 1: "home", 2: "searching", 3: "denied", 4: "unknown", 5: "roaming"}
 # 3GPP TS 27.007 +COPS <AcT> -> network type
@@ -151,7 +151,7 @@ class PPPSession:
     logging.info(f"PPP dialing CID {DIAL_CID}")
 
   def kill(self):
-    subprocess.run(["sudo", "killall", "-9", "pppd"], capture_output=True)
+    subprocess.run(["sudo", "killall", "-9", "pppd", "chat"], capture_output=True)
     self.cleanup_routes()
 
   @staticmethod
@@ -586,7 +586,8 @@ class Modem:
     dns_servers = []
     for d in fields[5:7]:
       try:
-        dns_servers.append(str(IPv4Address(d)))
+        if not (addr := IPv4Address(d)).is_unspecified:
+          dns_servers.append(str(addr))
       except (AddressValueError, ValueError):
         pass
     if not dns_servers:

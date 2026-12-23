@@ -380,7 +380,7 @@ def write_resolv_conf():
 
 
 def flush(iface: str):
-  run("ip", "-4", "addr", "flush", "dev", iface)
+  run("ip", "-4", "addr", "flush", "dev", iface, may_fail=True)  # it can be gone
   set_dns(iface, [])
 
 
