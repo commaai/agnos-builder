@@ -148,12 +148,11 @@ class PPPSession:
 
   def start(self):
     self._proc = subprocess.Popen(PPPD_CMD, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    self._route = None
     logging.info(f"PPP dialing CID {DIAL_CID}")
 
   def kill(self):
     subprocess.run(["sudo", "killall", "-9", "pppd"], capture_output=True)
-    self._route = None
+    self.cleanup_routes()
 
   @staticmethod
   def reset_data_port():
@@ -184,7 +183,9 @@ class PPPSession:
 
   def maybe_install_routes(self, ip: str, peer: str) -> bool:
     """Install routes if they changed, returns if they're there. Kills the session on failure so the state machine reconnects."""
-    if not peer:
+    if not ip or not peer:
+      if self._route:
+        self.cleanup_routes()
       return False
     if (ip, peer) == self._route:
       return True
@@ -205,7 +206,6 @@ class PPPSession:
       r = subprocess.run(cmd, capture_output=True, text=True)
       if r.returncode != 0:
         logging.warning(f"route install failed ({' '.join(cmd[1:])}): {r.stderr.strip()}")
-        self.cleanup_routes()
         self.kill()
         return False
     logging.info(f"route set up for {ip} via {peer}")
@@ -220,8 +220,8 @@ class PPPSession:
       new.rename(DNS_PATH)  # it's there or it isn't, we only ask until it is
       logging.info(f"ppp0 DNS = {dns_servers}")
 
-  @staticmethod
-  def cleanup_routes():
+  def cleanup_routes(self):
+    self._route = None
     subprocess.run(["sudo", "ip", "route", "del", "default", "dev", "ppp0"], capture_output=True)
     subprocess.run(["sudo", "ip", "route", "flush", "table", "1000"], capture_output=True)
     # rules don't have a flush; delete until none remain
@@ -380,8 +380,7 @@ class Modem:
 
   def _initialize(self):
     logging.info("port found, initializing")
-    self._ppp.kill()
-    self._ppp.cleanup_routes()
+    self._ppp.kill()  # one that sudo started late too
 
     if not self._sync_ports():
       return State.INITIALIZING
@@ -440,16 +439,12 @@ class Modem:
     greg = self._parse_reg(self._atv("AT+CGREG?", "+CGREG:") or "")
     logging.debug(f"creg={reg} cgreg={greg} roaming_allowed={self._roaming_allowed}")
 
-    if reg == "roaming" and not self._roaming_allowed:
-      self._publish_state(registration=reg)
-      return State.SEARCHING
-
-    if reg in ("home", "roaming") and greg in ("home", "roaming"):
-      self._publish_state(registration=reg)
-      return State.CONNECTING
-
     if reg != self.S.get("registration"):
       self._publish_state(registration=reg)
+    if reg == "roaming" and not self._roaming_allowed:
+      return State.SEARCHING
+    if reg in ("home", "roaming") and greg in ("home", "roaming"):
+      return State.CONNECTING
     return State.SEARCHING
 
   def _do_connecting(self):
@@ -503,7 +498,6 @@ class Modem:
     logging.warning("reconnecting")
     self._publish_state(**INITIAL_STATE)
     self._ppp.kill()
-    self._ppp.cleanup_routes()
     self._ppp.reset_data_port()
     return State.INITIALIZING
 
@@ -572,7 +566,7 @@ class Modem:
           if "peer" in parts:
             peer = parts[parts.index("peer") + 1].split("/")[0]
           break
-      if ip and self._ppp.maybe_install_routes(ip, peer):
+      if self._ppp.maybe_install_routes(ip, peer):
         # until it's there: the modem doesn't answer while another process has the port
         if not DNS_PATH.exists():
           self._ppp.install_dns(self._read_cellular_dns())

@@ -8,7 +8,7 @@ MODEL=$(echo "$RAW_MODEL" | sed 's/comma //g' | awk '{print $1}')
 
 ALIAS_FILE="/data/params/d/ApiCache_Device"
 ALIAS=$(jq -e -r '.alias // empty' "$ALIAS_FILE" 2>/dev/null | grep -E '\S' || echo "$RAW_MODEL")
-ALIAS=$(jq -nr --arg alias "$ALIAS" '$alias | @html')  # it can have & or < in it
+ALIAS=$(jq -nr --arg alias "$ALIAS" '$alias | gsub("[[:cntrl:]]"; "") | @html')  # it can have & or < in it
 
 # /etc/avahi/services/ssh.service is a link to this
 cat > /run/avahi-ssh.service <<EOF

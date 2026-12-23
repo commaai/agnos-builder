@@ -298,10 +298,10 @@ class Dhcp:
         self.ask(DISCOVER, {}, xid=self.xid)  # servers that don't know the address say nothing. A late ACK is still good
       self.send()
 
-  def lose(self, why: str):
+  def lose(self, why: str, delay: float = 0):
     log.warning("%s: lease %s", self.iface, why)
     self.bound = ""
-    self.start("")
+    self.ask(DISCOVER, {}, delay=delay)
     flush(self.iface)
 
   def receive(self):
@@ -324,10 +324,7 @@ class Dhcp:
     elif kind == bytes([ACK]) and any(p[16:20]) and options.get(50, p[16:20]) == p[16:20]:
       lease = max(10, int.from_bytes(opts.get(51, b"\0\0\x0e\x10")[:4], "big"))
       if not self.apply(ip, opts):  # all of it or nothing
-        self.bound = ""
-        self.ask(DISCOVER, {}, delay=1)
-        flush(self.iface)
-        return
+        return self.lose("apply failed", 1)
       self.expires = time.monotonic() + lease
       self.server = opts.get(54, b"\xff" * 4), sender[4]
       self.ask(REQUEST, {}, ip, delay=lease / 2)  # renews it
@@ -363,12 +360,12 @@ _dns: dict[str, list[str]] = {}
 
 def set_dns(iface: str, servers: list[str]):
   _dns[iface] = servers
+  write_resolv_conf()  # first, the rest is slow
   best = next((i for i in sorted(_dns) if _dns[i]), None)  # eth before wlan
   for _, i in socket.if_nameindex():
     if i in _dns:
       # its routes have the same metric everywhere, so only the best one has IPv6. Turning it on also starts it over for a new network
       run("sysctl", f"net.ipv6.conf.{i}.accept_ra=1", f"net.ipv6.conf.{i}.disable_ipv6={int(i != best)}")
-  write_resolv_conf()
 
 
 def write_resolv_conf():

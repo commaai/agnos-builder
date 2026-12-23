@@ -341,6 +341,7 @@ function setup_devices {
     /dev/ttyMSM*
   chmod 666 /dev/input/{event,mouse}* /dev/input/mice /dev/fuse /dev/net/tun /dev/spidev*
   chmod 664 /dev/rfkill
+  chmod -f 664 /dev/bus/usb/*/* || true
 
   # not every display and LED is on every device
   local attr video_attrs=()

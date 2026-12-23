@@ -1,6 +1,12 @@
 #!/bin/bash
 # Shutdown. runit reboots or powers off when this is done
 PATH=/usr/sbin:/usr/bin
+# The Wi-Fi chip keeps its power through a reboot. One that's interrupted while it starts doesn't start on the
+# next boot, only after another 7 s, see qcom_wifi.c. It's done ~8 s after the kernel started
+for _ in {1..60}; do
+  [ ! -e /sys/class/net/wlan0 ] && [ "$(cut -d. -f1 /proc/uptime)" -lt 20 ] || break
+  sleep 0.1
+done
 # networkd before qcom_wifi, so access points still hear that we leave. param_watcher would start ssh and adb again,
 # and sv measures by the clock, so timesync can't set it anymore
 sv -w 2 stop timesync param_watcher networkd

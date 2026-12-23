@@ -78,7 +78,12 @@ while true; do
   handle_setup_keys
 
   if [ -f $CONTINUE ]; then
-    exec "$CONTINUE"
+    read -r start _ < /proc/uptime  # $SECONDS jumps when the clock is set
+    "$CONTINUE"
+    status=$?
+    read -r end _ < /proc/uptime
+    # openpilot doesn't end by itself. At once: it's damaged, on to setup. Later or by a signal: someone ended it
+    (( status < 128 && ${end%.*} - ${start%.*} < 5 )) || exit
   fi
 
   # cleanup installers from previous runs
@@ -88,7 +93,7 @@ while true; do
   "$SETUP" &
   setup_pid=$!
   pkill -f $INSTALLER
-  sudo abctl --set_success
+  [ -f $CONTINUE ] || sudo abctl --set_success  # not for an update that openpilot doesn't start on, that one has to go back
 
   echo "waiting for installer"
   while [ ! -f $INSTALLER ]; do
@@ -98,6 +103,7 @@ while true; do
 
   # run installer and wait for continue.sh
   chmod +x $INSTALLER
+  rm -f $CONTINUE  # a damaged openpilot's, the installer does nothing if it's there
   $INSTALLER &
   echo "running installer"
   while [ ! -f $CONTINUE ] && ps -p $! > /dev/null; do
