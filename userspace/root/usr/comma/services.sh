@@ -127,7 +127,10 @@ function before_ssh {
 }
 
 function before_lte { /usr/comma/lte/lte.sh start; }
-function after_lte { timeout 5 /usr/comma/lte/lte.sh stop; }
+function after_lte { timeout 5 /usr/comma/lte/lte.sh stop > /dev/null; }
+
+# finish has killed pppd, and its routes went with it
+function after_modem { rm -f /dev/shm/modem /dev/shm/modem.dns; }
 
 # done once the clock is right, anything else is a crash
 function after_timesync { [ "$CODE" != 0 ] || sv down timesync; }
