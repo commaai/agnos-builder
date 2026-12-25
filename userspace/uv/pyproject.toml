@@ -7,20 +7,15 @@ description = ""
 dependencies = [
   "openpilot",
   "openpilot[tools,testing,submodules]",
-  "msgq",
-  "opendbc",
-  "pandacan",
-  "rednose",
-  "teleoprtc",
-  "tinygrad",
   "tinymesa==25.2.7.2",
-
-  "pycapnp==2.3.0",
 
   # amplifier.py
   "smbus2",
   # lpa.py, imported by the AGNOS updater in older openpilot releases
   "pyserial",
+
+  # openpilot's installer and updater, and ~/.gitconfig
+  "comma-deps-git-lfs",
 
   # provisioning
   "pyusb",
@@ -42,10 +37,10 @@ dependencies = [
 ]
 
 [tool.uv.sources]
-openpilot = { path = "openpilot" }
-msgq = { git = "https://github.com/commaai/msgq.git", rev = "master" }
-opendbc = { git = "https://github.com/commaai/opendbc.git", rev = "master" }
-pandacan = { git = "https://github.com/commaai/panda.git", rev = "master" }
-rednose = { git = "https://github.com/commaai/rednose.git", rev = "master" }
-teleoprtc = { git = "https://github.com/commaai/teleoprtc.git", rev = "master" }
-tinygrad = { git = "https://github.com/tinygrad/tinygrad.git", rev = "master" }
+openpilot = { git = "https://github.com/commaai/openpilot.git", rev = "master" }
+opendbc = { git = "https://github.com/commaai/openpilot.git", rev = "master", subdirectory = "opendbc_repo" }
+
+[tool.uv]
+override-dependencies = [
+  "opendbc",  # panda pins its own opendbc; use openpilot's submodule
+]

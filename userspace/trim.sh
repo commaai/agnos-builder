@@ -20,8 +20,8 @@ rm -r "$site"/jedi/third_party/typeshed/stubs
 find "$site"/fontTools -name '*.c' -delete
 # only for building DocBook documents with SCons
 rm -r "$site"/SCons/Tool/docbook/docbook-xsl-*
-# build leftovers in the zeromq and zstd wheels, the real libraries are in zeromq/install and zstd/install
-rm -r "$site"/{CMakeFiles,Makefile,cmake_install.cmake,cmake_uninstall.cmake,libzmq.a,libzstd.a,libzstd.pc}
+# build leftovers in the zstd wheel, the real library is in zstd/install
+rm -r "$site"/{CMakeFiles,Makefile,cmake_install.cmake,cmake_uninstall.cmake,libzstd.a,libzstd.pc}
 
 # Static libraries that come with the -dev packages. Linking uses the shared ones next to them.
 rm /usr/lib/python3.12/config-3.12-aarch64-linux-gnu/libpython3.12{,-pic}.a "$lib"/libpython3.12.a
