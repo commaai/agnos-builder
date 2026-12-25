@@ -47,22 +47,6 @@ function is_online {
   return 1
 }
 
-function is_offline {
-  echo " Waiting until the modem goes offline..."
-
-  for i in {0..30}; do
-    if ! is_modem_up; then
-      echo "  Modem is offline!"
-      return 0
-    fi
-
-    echo "  Waiting..."
-    sleep 1
-  done
-
-  return 1
-}
-
 # Boot into the regular mode
 gpio $LTE_BOOT 0
 
@@ -81,21 +65,10 @@ case "$1" in
   stop)
     echo "Stopping LTE..."
 
-    if is_online; then
+    # no waiting, services.sh gives this 5 s and the pulse has to finish. one that isn't up gets reset at the next start
+    if is_modem_up; then
       power_button
     fi
-
-    ;;
-  stop_blocking)
-    echo "Stopping LTE..."
-
-    if is_online; then
-      power_button
-    fi
-
-    until is_offline; do
-      power_button
-    done
 
     ;;
   *)

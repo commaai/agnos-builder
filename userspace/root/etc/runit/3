@@ -1,9 +1,12 @@
 #!/bin/bash
 # Shutdown. runit reboots or powers off when this is done
 PATH=/usr/sbin:/usr/bin
-sv -w 2 force-stop networkd  # before wifi, so access points still hear that we leave
-sv -w 7 force-stop /etc/service/*
-# it doesn't wait for the ones it had to kill, or for their finish. lte's takes up to 8 s
+# sv measures by the clock, so first nothing sets it anymore
+sv -w 2 stop timesync
+# networkd before qcom_wifi, so access points still hear that we leave. param_watcher would start ssh and adb again
+sv -w 4 stop param_watcher networkd
+sv down /etc/service/*
+# lte's finish takes up to 8 s. sv's KILL can make a finish run twice
 for _ in {1..90}; do
   sv status /etc/service/* | grep -qE '^(run|finish):' || break
   sleep 0.1
@@ -15,4 +18,8 @@ kill -KILL -1
 # makes every filesystem read-only, also with a file still open or something mounted in it
 sync
 echo u > /proc/sysrq-trigger
-sleep 0.5
+# the kernel does that in the background
+for _ in {1..50}; do
+  grep -q " ext4 rw" /proc/mounts || break
+  sleep 0.1
+done

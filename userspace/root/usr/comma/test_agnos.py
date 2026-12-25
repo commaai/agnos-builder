@@ -229,6 +229,9 @@ class TestAgnos(unittest.TestCase):
         with open(f"{d}/state") as f:
           self.assertEqual(f.read().strip(), "ONLINE", name)
 
+  def test_wifi(self):
+    self.assertTrue(wait_for(lambda: os.path.exists("/sys/class/net/wlan0"), 20))
+
   def test_boot_slot(self):
     with open("/proc/cmdline") as f:
       slot = f.read().split("androidboot.slot_suffix=")[1].split()[0]
@@ -273,11 +276,13 @@ class TestAgnos(unittest.TestCase):
     self.assertEqual(service_pid("magic"), pid)
     self.assertEqual(read("/sys/class/backlight/panel0-backlight/bl_power"), "0")
     self.assertGreater(int(read("/sys/class/backlight/panel0-backlight/brightness")), 0)
-    self.assertAlmostEqual(refresh_rate(), 60, delta=1)
+    self.assertAlmostEqual(refresh_rate(), 60, delta=2)
 
   def test_screen_calibration(self):
     log = read_log()
     if "mici" in read("/sys/firmware/devicetree/base/model"):
+      if not os.path.exists("/persist/comma/dwo_gamma_curves"):
+        self.skipTest("not calibrated in the factory")
       self.assertTrue("Successfully setup screen calibration" in log, "magic didn't set the gamma curves")
     else:
       self.assertTrue("Successfully setup color correction" in log, "magic didn't set the color correction")

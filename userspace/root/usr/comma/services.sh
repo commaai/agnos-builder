@@ -12,6 +12,7 @@
 # is what runsvdir runs for a service, see the end
 ACTION=$1 NAME=$2 CODE=$3 SIGNAL=$4
 NAMES=()
+GADGET=/config/usb_gadget/g1
 
 # run_service <app|background> <user> <name> <command>...
 # background: cores 0-1, idle I/O and no realtime (see boot.sh), and a memory limit. app: none of that.
@@ -44,9 +45,10 @@ function run {
 }
 
 function finish {
-  echo "exited: code $CODE, signal $SIGNAL"
   kill_all "/sys/fs/cgroup/$1/$3"
   hook after
+  # last, this blocks if the log hangs
+  echo "exited: code $CODE, signal $SIGNAL"
 }
 
 # to the log under the service's name, see /etc/rsyslog.conf
@@ -121,13 +123,48 @@ function after_comma { timeout -k 1 1 sudo -u comma tmux kill-session -t comma 2
 # With Ubuntu 24.04 and 4.9 Kernel, the console is not properly hung up when the getty is started. Force hangup with this.
 function before_console { stty -F /dev/ttyMSM0 hupcl; }
 
+# if it fails, the service ends and runit tries again
+function before_adbd {
+  set -e
+  mountpoint -q /config || mount -t configfs none /config
+  mkdir -p $GADGET/{strings/0x409,configs/c.1/strings/0x409,functions/{ncm.0,ffs.adb}}
+  cd $GADGET
+
+  echo 0x04D8 > idVendor
+  echo 0x1234 > idProduct
+  sed -e 's/^.*androidboot.serialno=//' -e 's/ .*$//' /proc/cmdline > strings/0x409/serialnumber
+  echo "comma.ai" > strings/0x409/manufacturer
+  echo "Linux USB Gadget" > strings/0x409/product
+  echo 250 > configs/c.1/MaxPower
+  echo "NCM+ADB" > configs/c.1/strings/0x409/configuration
+
+  mkdir -p /dev/usb-ffs/adb
+  mountpoint -q /dev/usb-ffs/adb || mount -t functionfs adb /dev/usb-ffs/adb
+
+  rm -f configs/c.1/{ncm.0,ffs.adb}
+  ln -s functions/{ncm.0,ffs.adb} configs/c.1/
+  cd /
+}
+
+# adbd binds the gadget when it's ready
+function after_adbd { [ -z "$(cat $GADGET/UDC)" ] || echo "" > $GADGET/UDC; }
+
 function before_ssh {
   mkdir -p /data/etc/ssh /run/sshd
   ssh-keygen -A -f /data
 }
 
+# in the background, one that hangs mustn't stop the other or the modem
+function before_qcom_wifi {
+  echo 1 > /dev/ipa &
+  echo 1 > /sys/kernel/boot_wlan/boot_wlan &
+}
+
 function before_lte { /usr/comma/lte/lte.sh start; }
-function after_lte { timeout 5 /usr/comma/lte/lte.sh stop; }
+function after_lte { timeout 5 /usr/comma/lte/lte.sh stop > /dev/null; }
+
+# finish has killed pppd, and its routes went with it
+function after_modem { rm -f /dev/shm/modem /dev/shm/modem.dns; }
 
 # done once the clock is right, anything else is a crash
 function after_timesync { [ "$CODE" != 0 ] || sv down timesync; }
@@ -162,7 +199,7 @@ run_service app root adbd /usr/comma/adbd
 # sessions leave its cgroup, so they outlive it. see run_in_app_group.sh
 run_service background root ssh /usr/sbin/sshd -D
 run_service background root param_watcher /usr/comma/param_watcher.sh
-run_service background root wifi /usr/comma/wifi.sh
+run_service background root qcom_wifi /usr/comma/qcom_wifi
 run_service background root networkd /usr/bin/python3 -IB /usr/comma/networkd.py
 run_service background root lte sleep infinity
 run_service background comma modem /usr/bin/python3 -u /usr/comma/modem.py

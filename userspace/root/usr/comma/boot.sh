@@ -19,6 +19,7 @@ PARTITION_TIMEOUT=5
 # above PARTITION_TIMEOUT, a mount still has to find its partition and maybe format it
 MOUNT_TIMEOUT=10
 SOUND_TIMEOUT=20
+VIDEO_TIMEOUT=10
 # a DSP comes up in ~0.2s
 SUBSYS_TIMEOUT=10
 
@@ -36,6 +37,8 @@ echo on > /proc/sys/kernel/printk_devkmsg
 # The clock starts in 1970. openpilot knows that a date this old isn't right yet, timesync.py sets the real one.
 # Before the jobs, they time out by the clock
 date -s 2024-01-01 > /dev/null
+# a subsystem booted before this would take the whole SoC down if it crashes
+for level in /sys/bus/msm_subsys/devices/subsys*/restart_level; do echo related > "$level"; done
 trap - ERR
 
 # run_init <function>
@@ -60,6 +63,17 @@ function run_init {
   ) & PIDS+=($!)
 }
 
+# wait_for <seconds> <command>...
+# every wait has a limit, so whatever doesn't come only fails the job that needs it
+function wait_for {
+  local start=$SECONDS timeout=$1
+  shift
+  until "$@"; do
+    (( SECONDS - start < timeout )) || { echo "gave up on: $*"; return 1; }
+    sleep 0.01
+  done
+}
+
 # part_dev <partition>
 # prints the partition's device, found through sysfs: setup_devices makes the links at the same time as this
 function part_dev {
@@ -81,11 +95,7 @@ function mount_part {
 
 # wait_mount <mount point>
 function wait_mount {
-  local start=$SECONDS
-  until mountpoint -q "$1"; do
-    (( SECONDS - start < MOUNT_TIMEOUT )) || { echo "$1 not mounted"; return 1; }
-    sleep 0.01
-  done
+  wait_for $MOUNT_TIMEOUT mountpoint -q "$1"
 }
 
 function mount_dev {
@@ -127,7 +137,6 @@ function mount_data {
   rm -rf /data/tmp
   # the rootfs symlinks /etc paths to these
   mkdir -p /data/etc/netplan /data/etc/NetworkManager/system-connections /data/ssh /data/tmp
-  touch /data/etc/timezone /data/etc/localtime
   chown comma: /data/ssh /data/tmp
 }
 
@@ -153,7 +162,7 @@ function mount_var {
   ln -s ../run /var/run
   mkdir -m 1777 /run/lock
   ln -s ../run/lock /var/lock
-  mkdir -p /var/{cache,lib/dpkg,spool/cron/atjobs}
+  mkdir -p /var/{cache,lib/{dpkg,apport/coredump},spool/cron/atjobs}
   touch /var/lib/dpkg/{lock-frontend,status}
   mkdir -m 1777 /var/tmp
   mkdir -m 3777 /var/crash
@@ -166,72 +175,50 @@ function mount_home {
   mount -t overlay overlay -o lowerdir=/usr/default/home,upperdir=/rwtmp/home_upper,workdir=/rwtmp/home_work /home
 }
 
-# wait_restart_levels
-# a subsystem booted before these are set would take the whole SoC down if it crashes
-function wait_restart_levels {
-  local start=$SECONDS
-  while true; do
-    if grep -qvx RELATED /sys/bus/msm_subsys/devices/subsys*/restart_level; then
-      : # at least one subsystem is not ready
-    elif [ "$?" = 1 ]; then
-      return 0
-    fi
-    # Read errors can be transient too; retry until the same deadline.
-    (( SECONDS - start < PARTITION_TIMEOUT )) || { echo "restart levels not set"; return 1; }
-    sleep 0.01
-  done
-}
-
 # wait_subsys <name>
 # a subsystem is up once the kernel marks it ONLINE, after its firmware is running and has
 # reported in. subsystem_get() finishes in a kernel worker, so the boot_*dsp writes return before that
 function wait_subsys {
-  local d state start=$SECONDS
+  local d
   for d in /sys/bus/msm_subsys/devices/subsys*; do
     [ "$(< "$d/name")" = "$1" ] && break
   done
   [ "$(< "$d/name")" = "$1" ] || { echo "no subsystem $1"; return 1; }
-  until state=$(< "$d/state"); [ "$state" = ONLINE ]; do
-    (( SECONDS - start < SUBSYS_TIMEOUT )) || { echo "$1 is $state"; return 1; }
-    sleep 0.01
-  done
-}
-
-function set_restart_levels {
-  # don't restart whole SoC on subsystem crash
-  echo related | tee /sys/bus/msm_subsys/devices/subsys*/restart_level > /dev/null
+  wait_for $SUBSYS_TIMEOUT grep -qx ONLINE "$d/state"
 }
 
 function start_venus {
   wait_mount /firmware
-  until [ -e /dev/video33 ]; do
-    sleep 0.01
-  done
+  # it can come after setup_devices' sweep
+  wait_for $VIDEO_TIMEOUT [ -e /dev/video33 ]
+  chgrp video /dev/video3[23]
+  chmod 660 /dev/video3[23]
+  mkdir -p /dev/v4l/by-path
+  ln -sf ../../video33 /dev/v4l/by-path/platform-aa00000.qcom_vidc-video-index1
   # opening the node boots the venus encoder
   : < /dev/video33
 }
 
 function start_cdsp {
   wait_mount /firmware
-  wait_restart_levels
   echo 1 > /sys/kernel/boot_cdsp/boot
   wait_subsys cdsp
 }
 
+function sound_card_ready {
+  amixer -D hw:0 controls 2>/dev/null | grep -q "SEC_MI2S_RX Audio Mixer MultiMedia1"
+}
+
 function start_sound {
   wait_mount /firmware
-  wait_restart_levels
+  local ret=0
 
-  # TODO: is this debug flag needed?
+  # for every subsystem, qcom_wifi's modem too: don't wait for its ready interrupt
   echo 1 > /sys/module/subsystem_restart/parameters/enable_debug
   echo 1 > /sys/kernel/boot_adsp/boot
 
   # the card registers long before the ADSP is up. it says ONLINE from then on, so only the ADSP's own state says it's up
-  local start=$SECONDS
-  until amixer -D hw:0 controls 2>/dev/null | grep -q "SEC_MI2S_RX Audio Mixer MultiMedia1"; do
-    (( SECONDS - start < SOUND_TIMEOUT )) || { echo "sound card not ready"; return 1; }
-    sleep 0.01
-  done
+  wait_for $SOUND_TIMEOUT sound_card_ready
 
   amixer -D hw:0 -q cset "name='SEC_MI2S_RX Audio Mixer MultiMedia1'" 1
   if grep -q mici /sys/firmware/devicetree/base/model; then
@@ -242,11 +229,12 @@ function start_sound {
   fi
 
   # mici has no amp config, and starting Python to find that out is most of this job
-  grep -q mici /sys/firmware/devicetree/base/model || /usr/local/venv/bin/python /usr/comma/sound/amplifier.py
+  grep -q mici /sys/firmware/devicetree/base/model || /usr/local/venv/bin/python /usr/comma/sound/amplifier.py || ret=1
 
   # sound is ready, let clients in. opening a PCM before the ADSP is up floods the console with errors
   wait_subsys adsp
   find /dev/snd -maxdepth 1 -type c -exec chgrp audio {} + -exec chmod 660 {} +
+  return $ret
 }
 
 function set_firmware_timeout {
@@ -353,6 +341,7 @@ function setup_devices {
     /dev/ttyMSM*
   chmod 666 /dev/input/{event,mouse}* /dev/input/mice /dev/fuse /dev/net/tun /dev/spidev*
   chmod 664 /dev/rfkill
+  chmod -f 664 /dev/bus/usb/*/* || true
 
   # not every display and LED is on every device
   local attr video_attrs=()
@@ -384,7 +373,6 @@ function setup_devices {
   ln -sf "../../${path##*/}" /dev/v4l/by-path/platform-soc:qcom_cam-req-mgr-video-index0
   path=$(ls -d /sys/devices/platform/cam_sync/video4linux/video*)
   ln -sf "../../${path##*/}" /dev/v4l/by-path/platform-cam_sync-video-index0
-  ln -sf ../../video33 /dev/v4l/by-path/platform-aa00000.qcom_vidc-video-index1
 
   return $ret
 }
@@ -439,7 +427,6 @@ run_init mount_cache
 run_init mount_tmp
 run_init mount_var
 run_init mount_home
-run_init set_restart_levels
 run_init start_venus
 run_init start_cdsp
 run_init start_sound

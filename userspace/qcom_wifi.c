@@ -39,6 +39,8 @@ struct ipc_addr { uint32_t family, type, a, b, reserved; };
 static int ipc_socket(void) {
   int fd = socket(AF_MSM_IPC, SOCK_DGRAM, 0);
   if (fd < 0) err(1, "socket");
+  // A modem that crashes may never take what we send. 5 seconds: the router takes this in jiffies as ms, and those are 10 ms
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &(struct timeval){.tv_sec = 50}, sizeof(struct timeval));
   return fd;
 }
 
@@ -107,6 +109,7 @@ static const char *const parts[][2] = {
   {"/boot/modem_fs1", "modemst1"}, {"/boot/modem_fs2", "modemst2"}, {"/boot/modem_fsc", "fsc"}, {"/boot/modem_fsg", "fsg"},
 };
 static int part_fds[4];
+static int rmtfs_fd;  // the parent has this too, so it's there before the modem boots and when we start again
 static uint8_t *mem;
 static uint64_t mem_addr, mem_size;
 
@@ -164,7 +167,7 @@ static void rmtfs(void) {
     part_fds[i] = open(path, O_RDWR | O_SYNC);  // a write has to be on disk before the modem is told it's done
     if (part_fds[i] < 0) err(1, "%s", path);
   }
-  qmi_serve(ipc_serve(14, 1), rmtfs_handle);
+  qmi_serve(rmtfs_fd, rmtfs_handle);
 }
 
 // *** service locator: which protection domain to watch for restarts. From https://github.com/linux-msm/pd-mapper ***
@@ -202,6 +205,9 @@ static void locator(void) { qmi_serve(ipc_serve(0x40, 0x101), locator_handle); }
 
 #define WLAN_FW "/firmware/image/wlanmdsp.mbn"
 
+// ms. The modem answers within 20. If something got lost it starts over when we give up
+#define TFTP_TIMEOUT 1000
+
 enum { WRQ = 2, DATA = 3, ACK = 4, ERROR = 5, OACK = 6 };
 
 // Returns if it worked, or the other end has to be told
@@ -235,7 +241,7 @@ static bool tftp_send(int fd, int file, char *req, char *end) {
   struct ipc_addr from;
   // it writes a file to see if we work, but never reads it
   for (ssize_t n = 4 + blksize; is_write && n == 4 + blksize;) {
-    if ((n = ipc_recv(fd, &p, sizeof(p), &from, 5000)) < 4) return false;
+    if ((n = ipc_recv(fd, &p, sizeof(p), &from, TFTP_TIMEOUT)) < 4) return false;
     p.op = htons(ACK);
     send(fd, &p, 4, 0);
   }
@@ -243,9 +249,11 @@ static bool tftp_send(int fd, int file, char *req, char *end) {
   // the last block is the one that isn't full
   long last = rsize / blksize + 1, acked = 0;
   while (!is_write && acked < last) {
-    if (ipc_recv(fd, &p, sizeof(p), &from, 5000) < 4) return false;
+    if (ipc_recv(fd, &p, sizeof(p), &from, TFTP_TIMEOUT) < 4) return false;
     if (p.op != htons(ACK)) break;  // it only wanted the size
-    acked += (uint16_t)(ntohs(p.block) - acked);
+    uint16_t more = ntohs(p.block) - acked;
+    if (more > wsize) continue;  // an old one
+    acked += more;
     for (long i = acked; i < last && i < acked + wsize; i++) {
       long len = rsize - i * blksize < blksize ? rsize - i * blksize : blksize;
       p.op = htons(DATA);
@@ -266,8 +274,6 @@ static void tftp(void) {
     ssize_t n = ipc_recv(tftp_fd, req, sizeof(req) - 2, &from, -1);
     if (n < 0) err(1, "tftp");
     int conn = ipc_socket(), file = open(WLAN_FW, O_RDONLY);
-    // 5 seconds. the router takes this in jiffies as ms, and those are 10 ms
-    setsockopt(conn, SOL_SOCKET, SO_SNDTIMEO, &(struct timeval){.tv_sec = 50}, sizeof(struct timeval));
     if (connect(conn, (void *)&from, sizeof(from)) == 0 && !tftp_send(conn, file, req, req + n)) {
       printf("failed: %s\n", req + 2);
       send(conn, "\0\5\0\1", 5, MSG_DONTWAIT);
@@ -328,6 +334,13 @@ static void wlfw_setup(uint32_t node, uint32_t port) {
 
   m = (struct qmi){.id = 0x24};  // capabilities, it answers once it's ready for the file
   uint16_t ret = wlfw_request(fd, &m);
+  if (ret == 0x77) {
+    // A crash interrupted the chip while it started, and it kept its power. A normal reboot turns that off and on.
+    // Restarting the modem can bring it back too, but it can also freeze the device
+    printf("the Wi-Fi chip's clock didn't start\n");
+    close(fd);
+    return;
+  }
   for (uint32_t seg = 0, pos = 0; ret == 0 && pos < size; seg++) {
     struct { uint16_t len; uint8_t data[6144]; } d = {.len = size - pos < 6144 ? size - pos : 6144};
     memcpy(d.data, bdf + pos, d.len);
@@ -372,6 +385,7 @@ static void wlfw(void) {
 // *** main ***
 
 static void (*const jobs[])(void) = {rmtfs, locator, tftp, wlfw};
+static int modem_fd = -1;
 
 static pid_t start(int i) {
   pid_t parent = getpid(), pid = fork();
@@ -379,6 +393,7 @@ static pid_t start(int i) {
   if (pid > 0) return pid;
   prctl(PR_SET_PDEATHSIG, SIGKILL);
   if (getppid() != parent) exit(1);  // it died before that
+  close(modem_fd);
   jobs[i]();
   exit(1);
 }
@@ -389,14 +404,20 @@ int main(void) {
   int fd = ipc_socket();
   ioctl(fd, IPC_CONFIG_SEC_RULES, (uint32_t[4]){0});
   close(fd);
+  rmtfs_fd = ipc_serve(14, 1);
   tftp_fd = ipc_serve(4096, 1);
 
   pid_t pids[4];
   for (int i = 0; i < 4; i++) pids[i] = start(i);
+  // This boots the modem, and closing it shuts it down. That needs the jobs: if they're gone it takes 10 s, not 0.5.
+  // When we end, the kernel closes our files before it kills them.
+  // https://github.com/commaai/agnos-kernel-sdm845/blob/8b0e4d289b246a5cc1b0484b25a3f9f8d4772544/drivers/soc/qcom/subsystem_restart.c#L1215-L1251
+  if ((modem_fd = open("/dev/subsys_modem", O_RDONLY)) < 0) err(1, "/dev/subsys_modem");
   for (pid_t pid; (pid = wait(NULL)) > 0;) {
-    sleep(1);
     for (int i = 0; i < 4; i++) {
-      if (pids[i] == pid) pids[i] = start(i);
+      if (pids[i] != pid) continue;
+      sleep(1);
+      pids[i] = start(i);
     }
   }
 }

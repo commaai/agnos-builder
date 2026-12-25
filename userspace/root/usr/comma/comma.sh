@@ -32,7 +32,7 @@ handle_setup_keys () {
   if [[ ! -s /data/params/d/GithubSshKeys && ! -e /data/continue.sh ]]; then
     if [ ! -e /data/params/d ]; then
       mkdir -p /data/params/d_tmp
-      ln -s /data/params/d_tmp /data/params/d
+      ln -sfn /data/params/d_tmp /data/params/d
     fi
 
     echo -n 1 > /data/params/d/AdbEnabled
@@ -54,9 +54,9 @@ if [ ! -f /run/comma-booted ]; then
   sudo touch /run/comma-booted
   if [ -f "$RESET_TRIGGER" ]; then
     echo "launching system reset, reset trigger present"
-    rm -f $RESET_TRIGGER
     $RESET
-  elif (( "$(cat /sys/class/input/input2/device/touch_count)" > 4 )); then
+    rm -f $RESET_TRIGGER
+  elif (( "$(cat /sys/devices/platform/soc/894000.i2c/i2c-*/*/touch_count)" > 4 )); then
     echo "launching system reset, got taps"
     $RESET --tap-reset
   elif ! mountpoint -q /data; then
@@ -72,10 +72,18 @@ ln -s /data/tmp/vscode-server ~/.cursor-server
 ln -s /data/tmp/vscode-server ~/.windsurf-server
 
 while true; do
+  # a power cut right after the install can leave it empty, that would be a boot to nothing
+  [ -s $CONTINUE ] || rm -f $CONTINUE
+
   handle_setup_keys
 
   if [ -f $CONTINUE ]; then
-    exec "$CONTINUE"
+    read -r start _ < /proc/uptime  # $SECONDS jumps when the clock is set
+    "$CONTINUE"
+    status=$?
+    read -r end _ < /proc/uptime
+    # openpilot doesn't end by itself. At once: it's damaged, on to setup. Later or by a signal: someone ended it
+    (( status < 128 && ${end%.*} - ${start%.*} < 5 )) || exit
   fi
 
   # cleanup installers from previous runs
@@ -83,16 +91,19 @@ while true; do
 
   # run setup first, it only needs the screen. the rest can happen while it starts
   "$SETUP" &
+  setup_pid=$!
   pkill -f $INSTALLER
-  sudo abctl --set_success
+  [ -f $CONTINUE ] || sudo abctl --set_success  # not for an update that openpilot doesn't start on, that one has to go back
 
   echo "waiting for installer"
   while [ ! -f $INSTALLER ]; do
+    kill -0 $setup_pid 2> /dev/null || [ -f $INSTALLER ] || { sleep 1; continue 2; }  # it ended without one, start it again
     sleep 0.1
   done
 
   # run installer and wait for continue.sh
   chmod +x $INSTALLER
+  rm -f $CONTINUE  # a damaged openpilot's, the installer does nothing if it's there
   $INSTALLER &
   echo "running installer"
   while [ ! -f $CONTINUE ] && ps -p $! > /dev/null; do
