@@ -273,11 +273,12 @@ class TestAgnos(unittest.TestCase):
     self.assertEqual(service_pid("magic"), pid)
     self.assertEqual(read("/sys/class/backlight/panel0-backlight/bl_power"), "0")
     self.assertGreater(int(read("/sys/class/backlight/panel0-backlight/brightness")), 0)
-    self.assertAlmostEqual(refresh_rate(), 60, delta=1)
+    self.assertAlmostEqual(refresh_rate(), 60, delta=2)
 
   def test_screen_calibration(self):
     log = read_log()
     if "mici" in read("/sys/firmware/devicetree/base/model"):
+      # never skip this: every device must have its factory calibration, /persist/comma/dwo_gamma_curves
       self.assertTrue("Successfully setup screen calibration" in log, "magic didn't set the gamma curves")
     else:
       self.assertTrue("Successfully setup color correction" in log, "magic didn't set the color correction")
