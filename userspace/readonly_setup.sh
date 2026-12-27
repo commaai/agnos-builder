@@ -3,10 +3,6 @@
 # Setup symlinks to preserve non-volatile state on userdata
 
 # /etc
-rm -rf /etc/timezone /etc/localtime
-ln -s /data/etc/timezone /etc/timezone
-ln -s /data/etc/localtime /etc/localtime
-
 rm /etc/ssh/ssh_host*
 
 rm -rf /etc/netplan/
