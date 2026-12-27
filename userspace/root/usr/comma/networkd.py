@@ -764,6 +764,7 @@ def main():
   lock = open(RUN / "lock", "w")
   fcntl.flock(lock, fcntl.LOCK_EX)  # openpilots with a networkd of their own wait here
 
+  IP_FORWARD.write_text("0")  # the last one may have died with the hotspot on
   import_from_netplan()
   networkd = Networkd()
   while True:
