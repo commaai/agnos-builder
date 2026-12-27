@@ -14,11 +14,9 @@ import json
 import logging
 import os
 import select
-import signal
 import string
 import struct
 import subprocess
-import tempfile
 import termios
 import time
 
@@ -215,7 +213,9 @@ class PPPSession:
   def install_dns(self, dns_servers: list[str]) -> None:
     """networkd.py uses them while there's no Wi-Fi or Ethernet"""
     if dns_servers:
-      DNS_PATH.write_text("\n".join(dns_servers))
+      new = DNS_PATH.with_suffix(".new")
+      new.write_text("\n".join(dns_servers))
+      new.rename(DNS_PATH)  # networkd reads it at any time
       logging.info(f"ppp0 DNS = {dns_servers}")
 
   @staticmethod
@@ -235,7 +235,6 @@ class Modem:
     self._apn = ""  # blank = network-provided via PCO
     self._roaming_allowed = True
     self._initializing = False  # see _at
-    self.running = True
     self.S = INITIAL_STATE.copy()
 
   @staticmethod
@@ -261,9 +260,8 @@ class Modem:
   def _publish_state(self, **kwargs):
     self.S.update(kwargs)
     self.S["seconds_since_boot"] = time.monotonic()
-    with tempfile.NamedTemporaryFile(mode="w", dir="/dev/shm", delete=False) as f:
+    with open(STATE_PATH + ".new", "w") as f:
       json.dump(self.S, f, indent=2)
-    os.chmod(f.name, 0o644)
     os.replace(f.name, STATE_PATH)
 
   def _at(self, cmd):
@@ -441,16 +439,12 @@ class Modem:
     greg = self._parse_reg(self._atv("AT+CGREG?", "+CGREG:") or "")
     logging.debug(f"creg={reg} cgreg={greg} roaming_allowed={self._roaming_allowed}")
 
-    if reg == "roaming" and not self._roaming_allowed:
-      self._publish_state(registration=reg)
-      return State.SEARCHING
-
-    if reg in ("home", "roaming") and greg in ("home", "roaming"):
-      self._publish_state(registration=reg)
-      return State.CONNECTING
-
     if reg != self.S.get("registration"):
       self._publish_state(registration=reg)
+    if reg == "roaming" and not self._roaming_allowed:
+      return State.SEARCHING
+    if reg in ("home", "roaming") and greg in ("home", "roaming"):
+      return State.CONNECTING
     return self._searching_idle()
 
   def _searching_idle(self):
@@ -647,7 +641,7 @@ class Modem:
       State.DISCONNECTING: self._do_disconnecting,
     }
 
-    while self.running:
+    while True:
       try:
         self._check_iccid(state)
         prev = state
@@ -660,27 +654,6 @@ class Modem:
         state = State.DISCONNECTING
       time.sleep(STATE_WAIT)
 
-  def stop(self):
-    self.running = False
-    self._ppp.kill()
-    self._ppp.cleanup_routes()
-    try:
-      os.remove(STATE_PATH)
-    except FileNotFoundError:
-      pass
-
-
-def main():
-  m = Modem()
-
-  def _sig(*_):
-    m.running = False
-
-  signal.signal(signal.SIGINT, _sig)
-  signal.signal(signal.SIGTERM, _sig)
-  m.run()
-  m.stop()
-
 
 if __name__ == "__main__":
-  main()
+  Modem().run()
