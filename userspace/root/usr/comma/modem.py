@@ -213,7 +213,7 @@ class PPPSession:
   def install_dns(self, dns_servers: list[str]) -> None:
     """networkd.py uses them while there's no Wi-Fi or Ethernet"""
     if dns_servers:
-      new = DNS_PATH.with_suffix(".new")
+      new = Path(f"{DNS_PATH}.new")
       new.write_text("\n".join(dns_servers))
       new.rename(DNS_PATH)  # networkd reads it at any time
       logging.info(f"ppp0 DNS = {dns_servers}")
