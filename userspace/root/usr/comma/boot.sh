@@ -206,6 +206,7 @@ function sound_card_ready {
 
 function start_sound {
   wait_mount /firmware
+  local ret=0
 
   # for every subsystem, the modem too: don't wait for its ready interrupt
   echo 1 > /sys/module/subsystem_restart/parameters/enable_debug
@@ -223,11 +224,12 @@ function start_sound {
   fi
 
   # mici has no amp config, and starting Python to find that out is most of this job
-  grep -q mici /sys/firmware/devicetree/base/model || /usr/local/venv/bin/python /usr/comma/sound/amplifier.py
+  grep -q mici /sys/firmware/devicetree/base/model || /usr/local/venv/bin/python /usr/comma/sound/amplifier.py || ret=1
 
   # sound is ready, let clients in. opening a PCM before the ADSP is up floods the console with errors
   wait_subsys adsp
   find /dev/snd -maxdepth 1 -type c -exec chgrp audio {} + -exec chmod 660 {} +
+  return $ret
 }
 
 function set_firmware_timeout {
@@ -317,6 +319,8 @@ function setup_devices {
     ret=1
   fi
 
+  # on purpose, a device that shows up after this doesn't get its permissions, unless it's hotpluggable.
+  # see "no late handling" at the top
   chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0 /dev/dri/{card,controlD,renderD}*
   # the 3X has no high speed UART
   local uart=()
