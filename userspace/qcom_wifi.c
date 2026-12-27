@@ -234,7 +234,7 @@ static bool tftp_send(int fd, int file, char *req, char *end) {
     out += sprintf(out, "%s%c%ld", name, 0, v) + 1;
   }
   p.op = htons(OACK);
-  send(fd, &p, out - (char *)&p, 0);
+  if (send(fd, &p, out - (char *)&p, 0) < 0) return false;
   if (seek > st.st_size) seek = st.st_size;
   if (rsize > st.st_size - seek) rsize = st.st_size - seek;
 
@@ -243,7 +243,7 @@ static bool tftp_send(int fd, int file, char *req, char *end) {
   for (ssize_t n = 4 + blksize; is_write && n == 4 + blksize;) {
     if ((n = ipc_recv(fd, &p, sizeof(p), &from, TFTP_TIMEOUT)) < 4) return false;
     p.op = htons(ACK);
-    send(fd, &p, 4, 0);
+    if (send(fd, &p, 4, 0) < 0) return false;
   }
 
   // the last block is the one that isn't full
