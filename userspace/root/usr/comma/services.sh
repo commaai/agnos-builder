@@ -45,9 +45,10 @@ function run {
 }
 
 function finish {
-  echo "exited: code $CODE, signal $SIGNAL"
   kill_all "/sys/fs/cgroup/$1/$3"
   hook after
+  # last, this blocks if the log hangs
+  echo "exited: code $CODE, signal $SIGNAL"
 }
 
 # to the log under the service's name, see /etc/rsyslog.conf
@@ -153,6 +154,12 @@ function before_ssh {
   ssh-keygen -A -f /data
 }
 
+# in the background, one that hangs mustn't stop the other or the modem
+function before_qcom_wifi {
+  echo 1 > /dev/ipa &
+  echo 1 > /sys/kernel/boot_wlan/boot_wlan &
+}
+
 function before_lte { /usr/comma/lte/lte.sh start; }
 function after_lte { timeout 5 /usr/comma/lte/lte.sh stop; }
 
@@ -189,7 +196,7 @@ run_service app root adbd /usr/comma/adbd
 # sessions leave its cgroup, so they outlive it. see run_in_app_group.sh
 run_service background root ssh /usr/sbin/sshd -D
 run_service background root param_watcher /usr/comma/param_watcher.sh
-run_service background root wifi /usr/comma/wifi.sh
+run_service background root qcom_wifi /usr/comma/qcom_wifi
 run_service background root networkd /usr/bin/python3 -IB /usr/comma/networkd.py
 run_service background root lte sleep infinity
 run_service background comma modem /usr/bin/python3 -u /usr/comma/modem.py
