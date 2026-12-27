@@ -229,6 +229,9 @@ class TestAgnos(unittest.TestCase):
         with open(f"{d}/state") as f:
           self.assertEqual(f.read().strip(), "ONLINE", name)
 
+  def test_wifi(self):
+    self.assertTrue(wait_for(lambda: os.path.exists("/sys/class/net/wlan0"), 20))
+
   def test_boot_slot(self):
     with open("/proc/cmdline") as f:
       slot = f.read().split("androidboot.slot_suffix=")[1].split()[0]
