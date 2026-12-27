@@ -12,6 +12,7 @@
 # is what runsvdir runs for a service, see the end
 ACTION=$1 NAME=$2 CODE=$3 SIGNAL=$4
 NAMES=()
+GADGET=/config/usb_gadget/g1
 
 # run_service <app|background> <user> <name> <command>...
 # background: cores 0-1, idle I/O and no realtime (see boot.sh), and a memory limit. app: none of that.
@@ -120,6 +121,32 @@ function after_comma { timeout -k 1 1 sudo -u comma tmux kill-session -t comma 2
 
 # With Ubuntu 24.04 and 4.9 Kernel, the console is not properly hung up when the getty is started. Force hangup with this.
 function before_console { stty -F /dev/ttyMSM0 hupcl; }
+
+# if it fails, the service ends and runit tries again
+function before_adbd {
+  set -e
+  mountpoint -q /config || mount -t configfs none /config
+  mkdir -p $GADGET/{strings/0x409,configs/c.1/strings/0x409,functions/{ncm.0,ffs.adb}}
+  cd $GADGET
+
+  echo 0x04D8 > idVendor
+  echo 0x1234 > idProduct
+  sed -e 's/^.*androidboot.serialno=//' -e 's/ .*$//' /proc/cmdline > strings/0x409/serialnumber
+  echo "comma.ai" > strings/0x409/manufacturer
+  echo "Linux USB Gadget" > strings/0x409/product
+  echo 250 > configs/c.1/MaxPower
+  echo "NCM+ADB" > configs/c.1/strings/0x409/configuration
+
+  mkdir -p /dev/usb-ffs/adb
+  mountpoint -q /dev/usb-ffs/adb || mount -t functionfs adb /dev/usb-ffs/adb
+
+  rm -f configs/c.1/{ncm.0,ffs.adb}
+  ln -s functions/{ncm.0,ffs.adb} configs/c.1/
+  cd /
+}
+
+# adbd binds the gadget when it's ready
+function after_adbd { [ -z "$(cat $GADGET/UDC)" ] || echo "" > $GADGET/UDC; }
 
 function before_ssh {
   mkdir -p /data/etc/ssh /run/sshd
