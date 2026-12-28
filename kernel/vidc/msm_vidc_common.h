@@ -71,9 +71,9 @@ int msm_vidc_update_host_buff_counts(struct msm_vidc_inst *inst);
 enum hal_extradata_id msm_comm_get_hal_extradata_index(
 	enum v4l2_mpeg_vidc_extradata index);
 struct hal_buffer_requirements *get_buff_req_buffer(
-			struct msm_vidc_inst *inst, u32 buffer_type);
+			struct msm_vidc_inst *inst, enum hal_buffer buffer_type);
 #define IS_PRIV_CTRL(idx) (\
-		(V4L2_CTRL_ID2WHICH(idx) == V4L2_CTRL_CLASS_MPEG) && \
+		(V4L2_CTRL_ID2WHICH(idx) == V4L2_CTRL_CLASS_CODEC) && \
 		V4L2_CTRL_DRIVER_PRIV(idx))
 void msm_comm_session_clean(struct msm_vidc_inst *inst);
 int msm_comm_kill_session(struct msm_vidc_inst *inst);
@@ -81,12 +81,10 @@ void msm_comm_generate_session_error(struct msm_vidc_inst *inst);
 void msm_comm_generate_sys_error(struct msm_vidc_inst *inst);
 enum multi_stream msm_comm_get_stream_output_mode(struct msm_vidc_inst *inst);
 enum hal_buffer msm_comm_get_hal_output_buffer(struct msm_vidc_inst *inst);
-int msm_comm_smem_alloc(struct msm_vidc_inst *inst, size_t size, u32 align,
-		u32 flags, enum hal_buffer buffer_type, int map_kernel,
+int msm_comm_smem_alloc(struct msm_vidc_inst *inst, size_t size,
+		enum hal_buffer buffer_type, int map_kernel,
 		struct msm_smem *smem);
 void msm_comm_smem_free(struct msm_vidc_inst *inst, struct msm_smem *smem);
-int msm_comm_smem_cache_operations(struct msm_vidc_inst *inst,
-		struct msm_smem *mem, enum smem_cache_ops cache_ops);
 enum hal_video_codec get_hal_codec(int fourcc);
 enum hal_domain get_hal_domain(int session_type);
 int msm_comm_check_core_init(struct msm_vidc_core *core);

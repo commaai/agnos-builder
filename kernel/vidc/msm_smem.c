@@ -11,192 +11,132 @@
  *
  */
 
-#include <asm/dma-iommu.h>
 #include <linux/dma-buf.h>
-#include <linux/dma-direction.h>
-#include <linux/iommu.h>
-#include <linux/msm_dma_iommu_mapping.h>
-#include <linux/msm_ion.h>
+#include <linux/dma-mapping.h>
 #include <linux/slab.h>
 #include <linux/types.h>
-#include "media/msm_vidc.h"
+#include "msm_vidc.h"
 #include "msm_vidc_debug.h"
+#include "msm_vidc_internal.h"
 #include "msm_vidc_resources.h"
 
+/* Mappings kept for buffers the client has back, per instance */
+#define MAX_IDLE_MAPPINGS 64
+
 struct smem_client {
-	int mem_type;
-	void *clnt;
-	struct msm_vidc_platform_resources *res;
-	enum session_type session_type;
-	bool tme_encode_mode;
+	struct device *dev;
+	struct mutex lock;
+	struct list_head mappings;	/* idle ones in the order they went idle */
 };
 
-static int msm_ion_get_device_address(struct smem_client *smem_client,
-		struct ion_handle *hndl, unsigned long align,
-		ion_phys_addr_t *iova, unsigned long *buffer_size,
-		unsigned long flags, enum hal_buffer buffer_type,
-		struct dma_mapping_info *mapping_info)
-{
-	int rc = 0;
-	struct ion_client *clnt = NULL;
-	struct dma_buf *buf = NULL;
+/*
+ * Mapping a frame costs an IOMMU map and a cache pass over all of it, and
+ * clients queue the same few buffers over and over. So a buffer stays mapped
+ * when the client gets it back, and only the bytes in use are synced.
+ *
+ * All of them are mapped for reading and writing, as downstream did. Writing to
+ * a read-only one makes the codec report a NOC error, and it can stay dead until
+ * a reboot.
+ */
+struct smem_mapping {
+	struct list_head list;
+	struct dma_buf *dma_buf;
 	struct dma_buf_attachment *attach;
-	struct sg_table *table = NULL;
-	struct context_bank_info *cb = NULL;
+	struct sg_table *sgt;
+	bool input;
+	int users;
+};
 
-	if (!iova || !buffer_size || !hndl || !smem_client || !mapping_info) {
-		dprintk(VIDC_ERR, "Invalid params: %pK, %pK, %pK, %pK\n",
-				smem_client, hndl, iova, buffer_size);
-		return -EINVAL;
-	}
-
-	clnt = smem_client->clnt;
-	if (!clnt) {
-		dprintk(VIDC_ERR, "Invalid client\n");
-		return -EINVAL;
-	}
-
-	if (is_iommu_present(smem_client->res)) {
-		cb = msm_smem_get_context_bank(smem_client, flags & SMEM_SECURE,
-				buffer_type);
-		if (!cb) {
-			dprintk(VIDC_ERR,
-				"%s: Failed to get context bank device\n",
-				 __func__);
-			rc = -EIO;
-			goto mem_map_failed;
-		}
-
-		/* Convert an Ion handle to a dma buf */
-		buf = ion_share_dma_buf(clnt, hndl);
-		if (IS_ERR_OR_NULL(buf)) {
-			rc = PTR_ERR(buf) ?: -ENOMEM;
-			dprintk(VIDC_ERR, "Share ION buf to DMA failed\n");
-			goto mem_map_failed;
-		}
-
-		/* Check if the dmabuf size matches expected size */
-		if (buf->size < *buffer_size) {
-			rc = -EINVAL;
-			dprintk(VIDC_ERR,
-				"Size mismatch! Dmabuf size: %zu Expected Size: %lu",
-				buf->size, *buffer_size);
-			msm_vidc_res_handle_fatal_hw_error(smem_client->res,
-					true);
-			goto mem_buf_size_mismatch;
-		}
-		/* Prepare a dma buf for dma on the given device */
-		attach = dma_buf_attach(buf, cb->dev);
-		if (IS_ERR_OR_NULL(attach)) {
-			rc = PTR_ERR(attach) ?: -ENOMEM;
-			dprintk(VIDC_ERR, "Failed to attach dmabuf\n");
-			goto mem_buf_attach_failed;
-		}
-
-		/* Get the scatterlist for the given attachment */
-		table = dma_buf_map_attachment(attach, DMA_BIDIRECTIONAL);
-		if (IS_ERR_OR_NULL(table)) {
-			rc = PTR_ERR(table) ?: -ENOMEM;
-			dprintk(VIDC_ERR, "Failed to map table\n");
-			goto mem_map_table_failed;
-		}
-
-		/* debug trace's need to be updated later */
-
-		/* Map a scatterlist into SMMU */
-		if (smem_client->res->sys_cache_present) {
-			/* with sys cache attribute & delayed unmap */
-			rc = msm_dma_map_sg_attrs(cb->dev, table->sgl,
-				table->nents, DMA_BIDIRECTIONAL,
-				buf, DMA_ATTR_IOMMU_USE_UPSTREAM_HINT);
-		} else {
-			/* with delayed unmap */
-			rc = msm_dma_map_sg_lazy(cb->dev, table->sgl,
-				table->nents, DMA_BIDIRECTIONAL, buf);
-		}
-
-		if (rc != table->nents) {
-			dprintk(VIDC_ERR,
-				"Mapping failed with rc(%d), expected rc(%d)\n",
-				rc, table->nents);
-			rc = -ENOMEM;
-			goto mem_map_sg_failed;
-		}
-		if (table->sgl) {
-			*iova = table->sgl->dma_address;
-			*buffer_size = table->sgl->dma_length;
-		} else {
-			dprintk(VIDC_ERR, "sgl is NULL\n");
-			rc = -ENOMEM;
-			goto mem_map_sg_failed;
-		}
-
-		mapping_info->dev = cb->dev;
-		mapping_info->mapping = cb->mapping;
-		mapping_info->table = table;
-		mapping_info->attach = attach;
-		mapping_info->buf = buf;
-
-	} else {
-		dprintk(VIDC_DBG, "Using physical memory address\n");
-		rc = ion_phys(clnt, hndl, iova, (size_t *)buffer_size);
-		if (rc) {
-			dprintk(VIDC_ERR, "ion memory map failed - %d\n", rc);
-			goto mem_map_failed;
-		}
-	}
-
-	return 0;
-mem_map_sg_failed:
-	dma_buf_unmap_attachment(attach, table, DMA_BIDIRECTIONAL);
-mem_map_table_failed:
-	dma_buf_detach(buf, attach);
-mem_buf_size_mismatch:
-mem_buf_attach_failed:
-	dma_buf_put(buf);
-mem_map_failed:
-	return rc;
-}
-
-static int msm_ion_put_device_address(struct smem_client *smem_client,
-	struct ion_handle *hndl, u32 flags,
-	struct dma_mapping_info *mapping_info,
-	enum hal_buffer buffer_type)
+static bool smem_is_input(enum hal_buffer buffer_type)
 {
-	int rc = 0;
-
-	if (!hndl || !smem_client || !mapping_info) {
-		dprintk(VIDC_WARN, "Invalid params: %pK, %pK\n",
-				smem_client, hndl);
-		return -EINVAL;
-	}
-
-	if (!mapping_info->dev || !mapping_info->table ||
-		!mapping_info->buf || !mapping_info->attach) {
-		dprintk(VIDC_WARN, "Invalid params:\n");
-		return -EINVAL;
-	}
-
-	if (is_iommu_present(smem_client->res)) {
-		msm_dma_unmap_sg(mapping_info->dev, mapping_info->table->sgl,
-			mapping_info->table->nents, DMA_BIDIRECTIONAL,
-			mapping_info->buf);
-		dma_buf_unmap_attachment(mapping_info->attach,
-			mapping_info->table, DMA_BIDIRECTIONAL);
-		dma_buf_detach(mapping_info->buf, mapping_info->attach);
-		dma_buf_put(mapping_info->buf);
-
-		mapping_info->dev = NULL;
-		mapping_info->mapping = NULL;
-		mapping_info->table = NULL;
-		mapping_info->attach = NULL;
-		mapping_info->buf = NULL;
-	}
-
-	return rc;
+	return buffer_type & (HAL_BUFFER_INPUT | HAL_BUFFER_EXTRADATA_INPUT);
 }
 
-static void *msm_ion_get_dma_buf(int fd)
+static void smem_free_mapping(struct smem_mapping *map)
+{
+	list_del(&map->list);
+	/*
+	 * Unmapping discards what is in the CPU's caches, and the CPU may have
+	 * written to the buffer since the client got it back.
+	 */
+	dma_sync_sgtable_for_device(map->attach->dev, map->sgt,
+			DMA_BIDIRECTIONAL);
+	dma_buf_unmap_attachment_unlocked(map->attach, map->sgt,
+			DMA_BIDIRECTIONAL);
+	dma_buf_detach(map->dma_buf, map->attach);
+	dma_buf_put(map->dma_buf);
+	kfree(map);
+}
+
+/* Takes over the caller's reference to dma_buf, unless it fails */
+static struct smem_mapping *smem_new_mapping(struct smem_client *client,
+		struct dma_buf *dma_buf, bool input)
+{
+	struct smem_mapping *map;
+	int rc;
+
+	map = kzalloc(sizeof(*map), GFP_KERNEL);
+	if (!map)
+		return ERR_PTR(-ENOMEM);
+
+	map->dma_buf = dma_buf;
+	map->input = input;
+	map->attach = dma_buf_attach(dma_buf, client->dev);
+	if (IS_ERR(map->attach)) {
+		rc = PTR_ERR(map->attach);
+		goto fail_attach;
+	}
+
+	map->sgt = dma_buf_map_attachment_unlocked(map->attach,
+			DMA_BIDIRECTIONAL);
+	if (IS_ERR(map->sgt)) {
+		rc = PTR_ERR(map->sgt);
+		goto fail_map;
+	}
+
+	/* The firmware gets one address for the whole buffer */
+	if (map->sgt->nents != 1) {
+		dprintk(VIDC_ERR, "%s: buffer mapped in %u pieces\n",
+			__func__, map->sgt->nents);
+		rc = -EINVAL;
+		goto fail_nents;
+	}
+
+	list_add_tail(&map->list, &client->mappings);
+	return map;
+
+fail_nents:
+	dma_buf_unmap_attachment_unlocked(map->attach, map->sgt,
+			DMA_BIDIRECTIONAL);
+fail_map:
+	dma_buf_detach(dma_buf, map->attach);
+fail_attach:
+	kfree(map);
+	return ERR_PTR(rc);
+}
+
+static void smem_evict_mappings(struct smem_client *client)
+{
+	struct smem_mapping *map, *next, *oldest = NULL;
+	int idle = 0;
+
+	list_for_each_entry_safe(map, next, &client->mappings, list) {
+		if (map->users)
+			continue;
+		/* The client freed the buffer, only the mapping holds it */
+		if (file_count(map->dma_buf->file) == 1) {
+			smem_free_mapping(map);
+			continue;
+		}
+		if (!oldest)
+			oldest = map;
+		idle++;
+	}
+	if (idle > MAX_IDLE_MAPPINGS)
+		smem_free_mapping(oldest);
+}
+
+void *msm_smem_get_dma_buf(int fd)
 {
 	struct dma_buf *dma_buf;
 
@@ -210,175 +150,34 @@ static void *msm_ion_get_dma_buf(int fd)
 	return dma_buf;
 }
 
-void *msm_smem_get_dma_buf(int fd)
-{
-	return (void *)msm_ion_get_dma_buf(fd);
-}
-
-static void msm_ion_put_dma_buf(struct dma_buf *dma_buf)
-{
-	if (!dma_buf) {
-		dprintk(VIDC_ERR, "%s: Invalid params: %pK\n",
-				__func__, dma_buf);
-		return;
-	}
-
-	dma_buf_put(dma_buf);
-}
-
 void msm_smem_put_dma_buf(void *dma_buf)
 {
-	return msm_ion_put_dma_buf((struct dma_buf *)dma_buf);
-}
-
-static struct ion_handle *msm_ion_get_handle(void *ion_client,
-		struct dma_buf *dma_buf)
-{
-	struct ion_handle *handle;
-
-	if (!ion_client || !dma_buf) {
-		dprintk(VIDC_ERR, "%s: Invalid params: %pK %pK\n",
-				__func__, ion_client, dma_buf);
-		return NULL;
-	}
-
-	handle = ion_import_dma_buf(ion_client, dma_buf);
-	if (IS_ERR_OR_NULL(handle)) {
-		dprintk(VIDC_ERR, "Failed to get ion_handle: %pK, %pK, %ld\n",
-				ion_client, dma_buf, PTR_ERR(handle));
-		handle = NULL;
-	}
-
-	return handle;
-}
-
-void *msm_smem_get_handle(struct smem_client *client, void *dma_buf)
-{
-	if (!client)
-		return NULL;
-
-	return (void *)msm_ion_get_handle(client->clnt,
-			(struct dma_buf *)dma_buf);
-}
-
-static void msm_ion_put_handle(struct ion_client *ion_client,
-		struct ion_handle *ion_handle)
-{
-	if (!ion_client || !ion_handle) {
-		dprintk(VIDC_ERR, "%s: Invalid params: %pK %pK\n",
-				__func__, ion_client, ion_handle);
+	if (!dma_buf) {
+		dprintk(VIDC_ERR, "%s: NULL dma_buf\n", __func__);
 		return;
 	}
 
-	ion_free(ion_client, ion_handle);
+	dma_buf_put((struct dma_buf *)dma_buf);
 }
 
-void msm_smem_put_handle(struct smem_client *client, void *handle)
+static int smem_check_size(struct smem_mapping *map, struct msm_smem *smem)
 {
-	if (!client) {
-		dprintk(VIDC_ERR, "%s: Invalid params %pK %pK\n",
-				__func__, client, handle);
-		return;
-	}
-	return msm_ion_put_handle(client->clnt, (struct ion_handle *)handle);
-}
+	u64 end = (u64)smem->offset + smem->size;
 
-static int msm_ion_map_dma_buf(struct msm_vidc_inst *inst,
-		struct msm_smem *smem)
-{
-	int rc = 0;
-	ion_phys_addr_t iova = 0;
-	u32 temp = 0;
-	unsigned long buffer_size = 0;
-	unsigned long align = SZ_4K;
-	unsigned long ion_flags = 0;
-	struct ion_client *ion_client;
-	struct ion_handle *ion_handle;
-	struct dma_buf *dma_buf;
+	if (end <= sg_dma_len(map->sgt->sgl))
+		return 0;
 
-	if (!inst || !inst->mem_client || !inst->mem_client->clnt) {
-		dprintk(VIDC_ERR, "%s: Invalid params: %pK %pK\n",
-				__func__, inst, smem);
-		return -EINVAL;
-	}
-
-	ion_client = inst->mem_client->clnt;
-	dma_buf = msm_ion_get_dma_buf(smem->fd);
-	if (!dma_buf)
-		return -EINVAL;
-	ion_handle = msm_ion_get_handle(ion_client, dma_buf);
-	if (!ion_handle)
-		return -EINVAL;
-
-	smem->dma_buf = dma_buf;
-	smem->handle = ion_handle;
-	rc = ion_handle_get_flags(ion_client, ion_handle, &ion_flags);
-	if (rc) {
-		dprintk(VIDC_ERR, "Failed to get ion flags: %d\n", rc);
-		goto exit;
-	}
-
-	if (ion_flags & ION_FLAG_CACHED)
-		smem->flags |= SMEM_CACHED;
-
-	if (ion_flags & ION_FLAG_SECURE)
-		smem->flags |= SMEM_SECURE;
-
-	buffer_size = smem->size;
-	rc = msm_ion_get_device_address(inst->mem_client, ion_handle,
-			align, &iova, &buffer_size, smem->flags,
-			smem->buffer_type, &smem->mapping_info);
-	if (rc) {
-		dprintk(VIDC_ERR, "Failed to get device address: %d\n", rc);
-		goto exit;
-	}
-	temp = (u32)iova;
-	if ((ion_phys_addr_t)temp != iova) {
-		dprintk(VIDC_ERR, "iova(%pa) truncated to %#x", &iova, temp);
-		rc = -EINVAL;
-		goto exit;
-	}
-
-	smem->device_addr = (u32)iova + smem->offset;
-
-exit:
-	return rc;
+	dprintk(VIDC_ERR, "%s: buffer has %u bytes, needs %llu\n",
+		__func__, sg_dma_len(map->sgt->sgl), end);
+	return -EINVAL;
 }
 
 int msm_smem_map_dma_buf(struct msm_vidc_inst *inst, struct msm_smem *smem)
 {
-	int rc = 0;
-
-	if (!inst || !smem) {
-		dprintk(VIDC_ERR, "%s: Invalid params: %pK %pK\n",
-				__func__, inst, smem);
-		return -EINVAL;
-	}
-
-	if (smem->refcount) {
-		smem->refcount++;
-		return rc;
-	}
-
-	switch (inst->mem_client->mem_type) {
-	case SMEM_ION:
-		rc = msm_ion_map_dma_buf(inst, smem);
-		break;
-	default:
-		dprintk(VIDC_ERR, "%s: Unknown mem_type %d\n",
-			__func__, inst->mem_client->mem_type);
-		rc = -EINVAL;
-		break;
-	}
-	if (!rc)
-		smem->refcount++;
-
-	return rc;
-}
-
-static int msm_ion_unmap_dma_buf(struct msm_vidc_inst *inst,
-		struct msm_smem *smem)
-{
+	struct smem_client *client;
+	struct smem_mapping *map;
+	struct dma_buf *dma_buf;
+	bool input;
 	int rc = 0;
 
 	if (!inst || !inst->mem_client || !smem) {
@@ -387,29 +186,57 @@ static int msm_ion_unmap_dma_buf(struct msm_vidc_inst *inst,
 		return -EINVAL;
 	}
 
-	rc = msm_ion_put_device_address(inst->mem_client, smem->handle,
-			smem->flags, &smem->mapping_info, smem->buffer_type);
-	if (rc) {
-		dprintk(VIDC_ERR, "Failed to put device address: %d\n", rc);
+	if (smem->refcount) {
+		rc = smem_check_size(smem->handle, smem);
+		if (!rc)
+			smem->refcount++;
+		return rc;
+	}
+
+	client = inst->mem_client;
+	input = smem_is_input(smem->buffer_type);
+	dma_buf = msm_smem_get_dma_buf(smem->fd);
+	if (!dma_buf)
+		return -EINVAL;
+
+	mutex_lock(&client->lock);
+	list_for_each_entry(map, &client->mappings, list) {
+		if (map->dma_buf == dma_buf && map->input == input) {
+			dma_buf_put(dma_buf);
+			goto found;
+		}
+	}
+	smem_evict_mappings(client);
+	map = smem_new_mapping(client, dma_buf, input);
+	if (IS_ERR(map)) {
+		rc = PTR_ERR(map);
+		dprintk(VIDC_ERR, "Failed to map buffer: %d\n", rc);
+		dma_buf_put(dma_buf);
 		goto exit;
 	}
 
-	msm_ion_put_handle(inst->mem_client->clnt, smem->handle);
-	msm_ion_put_dma_buf(smem->dma_buf);
+found:
+	rc = smem_check_size(map, smem);
+	if (rc)
+		goto exit;
 
-	smem->device_addr = 0x0;
-	smem->handle = NULL;
-	smem->dma_buf = NULL;
-
+	map->users++;
+	smem->dma_buf = map->dma_buf;
+	smem->handle = map;
+	/* the DMA mask is 32 bits */
+	smem->device_addr = (u32)sg_dma_address(map->sgt->sgl) + smem->offset;
+	smem->refcount++;
 exit:
+	mutex_unlock(&client->lock);
 	return rc;
 }
 
 int msm_smem_unmap_dma_buf(struct msm_vidc_inst *inst, struct msm_smem *smem)
 {
-	int rc = 0;
+	struct smem_client *client;
+	struct smem_mapping *map;
 
-	if (!inst || !smem) {
+	if (!inst || !inst->mem_client || !smem) {
 		dprintk(VIDC_ERR, "%s: Invalid params: %pK %pK\n",
 				__func__, inst, smem);
 		return -EINVAL;
@@ -424,351 +251,134 @@ int msm_smem_unmap_dma_buf(struct msm_vidc_inst *inst, struct msm_smem *smem)
 	}
 
 	if (smem->refcount)
-		return rc;
+		return 0;
 
-	switch (inst->mem_client->mem_type) {
-	case SMEM_ION:
-		rc = msm_ion_unmap_dma_buf(inst, smem);
-		break;
-	default:
-		dprintk(VIDC_ERR, "%s: Unknown mem_type %d\n",
-			__func__, inst->mem_client->mem_type);
-		rc = -EINVAL;
-		break;
-	}
+	client = inst->mem_client;
+	map = smem->handle;
 
-	return rc;
+	mutex_lock(&client->lock);
+	if (!--map->users)
+		list_move_tail(&map->list, &client->mappings);
+	mutex_unlock(&client->lock);
+
+	smem->device_addr = 0x0;
+	smem->handle = NULL;
+	smem->dma_buf = NULL;
+
+	return 0;
 }
 
-static int get_secure_flag_for_buffer_type(
-		struct smem_client *client, enum hal_buffer buffer_type)
+/*
+ * Let go of a port's buffers that the hardware is done with. type is any
+ * buffer type of that port.
+ */
+void msm_smem_release_mappings(struct smem_client *client,
+		enum hal_buffer buffer_type)
 {
+	bool input = smem_is_input(buffer_type);
+	struct smem_mapping *map, *next;
 
-	if (!client) {
-		dprintk(VIDC_ERR, "%s - invalid params\n", __func__);
-		return -EINVAL;
+	mutex_lock(&client->lock);
+	list_for_each_entry_safe(map, next, &client->mappings, list) {
+		if (!map->users && map->input == input)
+			smem_free_mapping(map);
 	}
+	mutex_unlock(&client->lock);
+}
 
-	switch (buffer_type) {
-	case HAL_BUFFER_INPUT:
-		if (client->session_type == MSM_VIDC_ENCODER)
-			return ION_FLAG_CP_PIXEL;
+static void smem_sync(struct device *dev, struct smem_mapping *map,
+		size_t offset, size_t size, enum smem_cache_ops cache_op)
+{
+	dma_addr_t base = sg_dma_address(map->sgt->sgl);
+	size_t pos = 0, end = offset + size;
+	struct scatterlist *sg;
+	int i;
+
+	/*
+	 * The buffer is contiguous for the device, but the DMA API takes the
+	 * range to be contiguous in physical memory too.
+	 */
+	for_each_sg(map->sgt->sgl, sg, map->sgt->orig_nents, i) {
+		size_t from = max(pos, offset);
+		size_t to = min(pos + sg->length, end);
+
+		pos += sg->length;
+		if (from >= to)
+			continue;
+		if (cache_op == SMEM_CACHE_INVALIDATE)
+			dma_sync_single_for_cpu(dev, base + from, to - from,
+					DMA_BIDIRECTIONAL);
 		else
-			return ION_FLAG_CP_BITSTREAM;
-	case HAL_BUFFER_OUTPUT:
-	case HAL_BUFFER_OUTPUT2:
-		if (client->session_type == MSM_VIDC_ENCODER)
-			return ION_FLAG_CP_BITSTREAM;
-		else
-			return ION_FLAG_CP_PIXEL;
-	case HAL_BUFFER_INTERNAL_SCRATCH:
-		return ION_FLAG_CP_BITSTREAM;
-	case HAL_BUFFER_INTERNAL_SCRATCH_1:
-		return ION_FLAG_CP_NON_PIXEL;
-	case HAL_BUFFER_INTERNAL_SCRATCH_2:
-		return ION_FLAG_CP_PIXEL;
-	case HAL_BUFFER_INTERNAL_PERSIST:
-		return ION_FLAG_CP_BITSTREAM;
-	case HAL_BUFFER_INTERNAL_PERSIST_1:
-		return ION_FLAG_CP_NON_PIXEL;
-	default:
-		WARN(1, "No matching secure flag for buffer type : %x\n",
-				buffer_type);
-		return -EINVAL;
+			dma_sync_single_for_device(dev, base + from, to - from,
+					DMA_BIDIRECTIONAL);
 	}
 }
 
-static int alloc_ion_mem(struct smem_client *client, size_t size, u32 align,
-	u32 flags, enum hal_buffer buffer_type, struct msm_smem *mem,
-	int map_kernel)
-{
-	struct ion_handle *hndl;
-	ion_phys_addr_t iova = 0;
-	unsigned long buffer_size = 0;
-	unsigned long heap_mask = 0;
-	int rc = 0;
-	int ion_flags = 0;
-
-	if (!client || !mem) {
-		dprintk(VIDC_ERR, "%s: Invalid params: %pK %pK\n",
-				__func__, client, mem);
-		return -EINVAL;
-	}
-
-	align = ALIGN(align, SZ_4K);
-	size = ALIGN(size, SZ_4K);
-
-	if (is_iommu_present(client->res)) {
-		heap_mask = ION_HEAP(ION_IOMMU_HEAP_ID);
-	} else {
-		dprintk(VIDC_DBG,
-			"allocate shared memory from adsp heap size %zx align %d\n",
-			size, align);
-		heap_mask = ION_HEAP(ION_ADSP_HEAP_ID);
-	}
-
-	if (flags & SMEM_CACHED)
-		ion_flags |= ION_FLAG_CACHED;
-
-	if (flags & SMEM_SECURE) {
-		int secure_flag =
-			get_secure_flag_for_buffer_type(client, buffer_type);
-		if (secure_flag < 0) {
-			rc = secure_flag;
-			goto fail_shared_mem_alloc;
-		}
-
-		ion_flags |= ION_FLAG_SECURE | secure_flag;
-		heap_mask = ION_HEAP(ION_SECURE_HEAP_ID);
-
-		if (client->res->slave_side_cp) {
-			heap_mask = ION_HEAP(ION_CP_MM_HEAP_ID);
-			size = ALIGN(size, SZ_1M);
-			align = ALIGN(size, SZ_1M);
-		}
-	}
-
-	hndl = ion_alloc(client->clnt, size, align, heap_mask, ion_flags);
-	if (IS_ERR_OR_NULL(hndl)) {
-		dprintk(VIDC_ERR,
-		"Failed to allocate shared memory = %pK, %zx, %d, %#x\n",
-		client, size, align, flags);
-		rc = -ENOMEM;
-		goto fail_shared_mem_alloc;
-	}
-
-	mem->handle = hndl;
-	mem->flags = flags;
-	mem->buffer_type = buffer_type;
-	mem->offset = 0;
-	mem->size = size;
-
-	if (map_kernel) {
-		mem->kvaddr = ion_map_kernel(client->clnt, hndl);
-		if (IS_ERR_OR_NULL(mem->kvaddr)) {
-			dprintk(VIDC_ERR,
-				"Failed to map shared mem in kernel\n");
-			rc = -EIO;
-			goto fail_map;
-		}
-	} else {
-		mem->kvaddr = NULL;
-	}
-
-	rc = msm_ion_get_device_address(client, hndl, align, &iova,
-			&buffer_size, flags, buffer_type, &mem->mapping_info);
-	if (rc) {
-		dprintk(VIDC_ERR, "Failed to get device address: %d\n",
-			rc);
-		goto fail_device_address;
-	}
-	mem->device_addr = (u32)iova;
-	if ((ion_phys_addr_t)mem->device_addr != iova) {
-		dprintk(VIDC_ERR, "iova(%pa) truncated to %#x",
-			&iova, mem->device_addr);
-		goto fail_device_address;
-	}
-	dprintk(VIDC_DBG,
-		"%s: ion_handle = %pK, device_addr = %x, size = %d, kvaddr = %pK, buffer_type = %#x, flags = %#lx\n",
-		__func__, mem->handle, mem->device_addr, mem->size,
-		mem->kvaddr, mem->buffer_type, mem->flags);
-	return rc;
-fail_device_address:
-	if (mem->kvaddr)
-		ion_unmap_kernel(client->clnt, hndl);
-fail_map:
-	ion_free(client->clnt, hndl);
-fail_shared_mem_alloc:
-	return rc;
-}
-
-static int free_ion_mem(struct smem_client *client, struct msm_smem *mem)
-{
-	int rc = 0;
-
-	if (!client || !mem) {
-		dprintk(VIDC_ERR, "%s: Invalid params: %pK %pK\n",
-				__func__, client, mem);
-		return -EINVAL;
-	}
-
-	dprintk(VIDC_DBG,
-		"%s: ion_handle = %pK, device_addr = %x, size = %d, kvaddr = %pK, buffer_type = %#x\n",
-		__func__, mem->handle, mem->device_addr, mem->size,
-		mem->kvaddr, mem->buffer_type);
-
-	if (mem->device_addr) {
-		msm_ion_put_device_address(client, mem->handle, mem->flags,
-			&mem->mapping_info, mem->buffer_type);
-		mem->device_addr = 0x0;
-	}
-
-	if (mem->kvaddr) {
-		ion_unmap_kernel(client->clnt, mem->handle);
-		mem->kvaddr = NULL;
-	}
-
-	if (mem->handle) {
-		ion_free(client->clnt, mem->handle);
-		mem->handle = NULL;
-	}
-
-	return rc;
-}
-
-static void *ion_new_client(void)
-{
-	struct ion_client *client = NULL;
-
-	client = msm_ion_client_create("video_client");
-	if (!client)
-		dprintk(VIDC_ERR, "Failed to create smem client\n");
-
-	dprintk(VIDC_DBG, "%s: client %pK\n", __func__, client);
-
-	return client;
-};
-
-static void ion_delete_client(struct smem_client *client)
-{
-	if (!client) {
-		dprintk(VIDC_ERR, "%s: Invalid params: %pK\n",
-				__func__, client);
-		return;
-	}
-
-	dprintk(VIDC_DBG, "%s: client %pK\n", __func__, client->clnt);
-	ion_client_destroy(client->clnt);
-	client->clnt = NULL;
-}
-
-static int msm_ion_cache_operations(void *ion_client, void *ion_handle,
+/*
+ * SMEM_CACHE_CLEAN* hands the range to the device, SMEM_CACHE_INVALIDATE
+ * gives it back to the CPU. A buffer that isn't mapped yet needs nothing,
+ * mapping it cleans all of it.
+ */
+int msm_smem_cache_operations(struct smem_client *client, void *dma_buf,
 		unsigned long offset, unsigned long size,
 		enum smem_cache_ops cache_op)
 {
-	int rc = 0;
-	unsigned long flags = 0;
-	int msm_cache_ops = 0;
+	struct smem_mapping *map;
 
-	if (!ion_client || !ion_handle) {
+	if (!client || !dma_buf) {
 		dprintk(VIDC_ERR, "%s: Invalid params: %pK %pK\n",
-			__func__, ion_client, ion_handle);
+			__func__, client, dma_buf);
 		return -EINVAL;
 	}
 
-	rc = ion_handle_get_flags(ion_client, ion_handle, &flags);
-	if (rc) {
-		dprintk(VIDC_ERR,
-			"%s: ion_handle_get_flags failed: %d, ion client %pK, ion handle %pK\n",
-			__func__, rc, ion_client, ion_handle);
-		goto exit;
+	mutex_lock(&client->lock);
+	list_for_each_entry(map, &client->mappings, list) {
+		if (map->dma_buf == dma_buf)
+			smem_sync(client->dev, map, offset, size, cache_op);
 	}
+	mutex_unlock(&client->lock);
 
-	if (!ION_IS_CACHED(flags))
-		goto exit;
-
-	switch (cache_op) {
-	case SMEM_CACHE_CLEAN:
-		msm_cache_ops = ION_IOC_CLEAN_CACHES;
-		break;
-	case SMEM_CACHE_INVALIDATE:
-		msm_cache_ops = ION_IOC_INV_CACHES;
-		break;
-	case SMEM_CACHE_CLEAN_INVALIDATE:
-		msm_cache_ops = ION_IOC_CLEAN_INV_CACHES;
-		break;
-	default:
-		dprintk(VIDC_ERR, "%s: cache (%d) operation not supported\n",
-			__func__, cache_op);
-		rc = -EINVAL;
-		goto exit;
-	}
-
-	rc = msm_ion_do_cache_offset_op(ion_client, ion_handle, NULL,
-			offset, size, msm_cache_ops);
-	if (rc) {
-		dprintk(VIDC_ERR,
-			"%s: cache operation failed %d, ion client %pK, ion handle %pK, offset %lu, size %lu, msm_cache_ops %u\n",
-			__func__, rc, ion_client, ion_handle, offset,
-			size, msm_cache_ops);
-		goto exit;
-	}
-
-exit:
-	return rc;
+	return 0;
 }
 
-int msm_smem_cache_operations(struct smem_client *client,
-		void *handle, unsigned long offset, unsigned long size,
-		enum smem_cache_ops cache_op)
+void *msm_smem_new_client(struct msm_vidc_platform_resources *res)
 {
-	int rc = 0;
+	struct smem_client *client;
 
-	if (!client || !handle) {
-		dprintk(VIDC_ERR, "%s: Invalid params: %pK %pK\n",
-			__func__, client, handle);
-		return -EINVAL;
-	}
+	client = kzalloc(sizeof(*client), GFP_KERNEL);
+	if (!client)
+		return NULL;
 
-	switch (client->mem_type) {
-	case SMEM_ION:
-		rc = msm_ion_cache_operations(client->clnt, handle,
-				offset, size, cache_op);
-		if (rc)
-			dprintk(VIDC_ERR,
-			"%s: Failed cache operations: %d\n", __func__, rc);
-		break;
-	default:
-		dprintk(VIDC_ERR, "%s: Mem type (%d) not supported\n",
-			__func__, client->mem_type);
-		rc = -EINVAL;
-		break;
-	}
-	return rc;
-}
-
-void *msm_smem_new_client(enum smem_type mtype,
-		void *platform_resources, enum session_type stype)
-{
-	struct smem_client *client = NULL;
-	void *clnt = NULL;
-	struct msm_vidc_platform_resources *res = platform_resources;
-
-	switch (mtype) {
-	case SMEM_ION:
-		clnt = ion_new_client();
-		break;
-	default:
-		dprintk(VIDC_ERR, "Mem type not supported\n");
-		break;
-	}
-	if (clnt) {
-		client = kzalloc(sizeof(*client), GFP_KERNEL);
-		if (client) {
-			client->mem_type = mtype;
-			client->clnt = clnt;
-			client->res = res;
-			client->session_type = stype;
-		}
-	} else {
-		dprintk(VIDC_ERR, "Failed to create new client: mtype = %d\n",
-			mtype);
-	}
+	client->dev = &res->pdev->dev;
+	mutex_init(&client->lock);
+	INIT_LIST_HEAD(&client->mappings);
 	return client;
 }
 
-void msm_smem_set_tme_encode_mode(struct smem_client *client, bool enable)
+/* The hardware must be done with all of the client's buffers */
+void msm_smem_delete_client(void *clt)
 {
-	if (!client)
+	struct smem_client *client = clt;
+	struct smem_mapping *map, *next;
+
+	if (!client) {
+		dprintk(VIDC_ERR, "Invalid  client passed\n");
 		return;
-	client->tme_encode_mode = enable;
+	}
+
+	list_for_each_entry_safe(map, next, &client->mappings, list) {
+		WARN_ON(map->users);
+		smem_free_mapping(map);
+	}
+	mutex_destroy(&client->lock);
+	kfree(client);
 }
 
 int msm_smem_alloc(struct smem_client *client, size_t size,
-		u32 align, u32 flags, enum hal_buffer buffer_type,
-		int map_kernel, struct msm_smem *smem)
+		enum hal_buffer buffer_type, int map_kernel,
+		struct msm_smem *smem)
 {
-	int rc = 0;
+	dma_addr_t iova;
 
 	if (!client || !smem || !size) {
 		dprintk(VIDC_ERR, "%s: Invalid params %pK %pK %d\n",
@@ -776,102 +386,52 @@ int msm_smem_alloc(struct smem_client *client, size_t size,
 		return -EINVAL;
 	}
 
-	switch (client->mem_type) {
-	case SMEM_ION:
-		rc = alloc_ion_mem(client, size, align, flags, buffer_type,
-					smem, map_kernel);
-		break;
-	default:
-		dprintk(VIDC_ERR, "Mem type not supported\n");
-		rc = -EINVAL;
-		break;
-	}
-	if (rc) {
-		dprintk(VIDC_ERR, "Failed to allocate memory\n");
+	size = ALIGN(size, SZ_4K);
+	smem->attrs = DMA_ATTR_WRITE_COMBINE;
+	if (!map_kernel)
+		smem->attrs |= DMA_ATTR_NO_KERNEL_MAPPING;
+
+	smem->handle = dma_alloc_attrs(client->dev, size, &iova, GFP_KERNEL,
+			smem->attrs);
+	if (!smem->handle) {
+		dprintk(VIDC_ERR, "Failed to allocate %zu bytes, type %#x\n",
+			size, buffer_type);
+		return -ENOMEM;
 	}
 
-	return rc;
+	smem->kvaddr = map_kernel ? smem->handle : NULL;
+	/* the DMA mask is 32 bits */
+	smem->device_addr = (u32)iova;
+	smem->buffer_type = buffer_type;
+	smem->offset = 0;
+	smem->size = size;
+
+	dprintk(VIDC_DBG,
+		"%s: handle = %pK, device_addr = %x, size = %d, kvaddr = %pK, buffer_type = %#x\n",
+		__func__, smem->handle, smem->device_addr, smem->size,
+		smem->kvaddr, smem->buffer_type);
+	return 0;
 }
 
 int msm_smem_free(void *clt, struct msm_smem *smem)
 {
-	int rc = 0;
 	struct smem_client *client = clt;
 
 	if (!client || !smem) {
 		dprintk(VIDC_ERR, "Invalid  client/handle passed\n");
 		return -EINVAL;
 	}
-	switch (client->mem_type) {
-	case SMEM_ION:
-		rc = free_ion_mem(client, smem);
-		break;
-	default:
-		dprintk(VIDC_ERR, "Mem type not supported\n");
-		rc = -EINVAL;
-		break;
-	}
-	if (rc)
-		dprintk(VIDC_ERR, "Failed to free memory\n");
 
-	return rc;
-};
+	dprintk(VIDC_DBG,
+		"%s: handle = %pK, device_addr = %x, size = %d, kvaddr = %pK, buffer_type = %#x\n",
+		__func__, smem->handle, smem->device_addr, smem->size,
+		smem->kvaddr, smem->buffer_type);
 
-void msm_smem_delete_client(void *clt)
-{
-	struct smem_client *client = clt;
-
-	if (!client) {
-		dprintk(VIDC_ERR, "Invalid  client passed\n");
-		return;
-	}
-	switch (client->mem_type) {
-	case SMEM_ION:
-		ion_delete_client(client);
-		break;
-	default:
-		dprintk(VIDC_ERR, "Mem type not supported\n");
-		break;
-	}
-	kfree(client);
-}
-
-struct context_bank_info *msm_smem_get_context_bank(void *clt,
-			bool is_secure, enum hal_buffer buffer_type)
-{
-	struct smem_client *client = clt;
-	struct context_bank_info *cb = NULL, *match = NULL;
-
-	if (!clt) {
-		dprintk(VIDC_ERR, "%s: invalid params\n", __func__);
-		return NULL;
-	}
-
-	/*
-	 * HAL_BUFFER_INPUT is directly mapped to bitstream CB in DT
-	 * as the buffer type structure was initially designed
-	 * just for decoder. For Encoder, input should be mapped to
-	 * pixel CB. So swap the buffer types just in this local scope.
-	 */
-	if (is_secure && client->session_type == MSM_VIDC_ENCODER) {
-		if (buffer_type == HAL_BUFFER_INPUT)
-			buffer_type = HAL_BUFFER_OUTPUT;
-		else if (buffer_type == HAL_BUFFER_OUTPUT &&
-			!client->tme_encode_mode)
-			buffer_type = HAL_BUFFER_INPUT;
-	}
-
-	list_for_each_entry(cb, &client->res->context_banks, list) {
-		if (cb->is_secure == is_secure &&
-				cb->buffer_type & buffer_type) {
-			match = cb;
-			break;
-		}
-	}
-	if (!match)
-		dprintk(VIDC_ERR,
-			"%s: cb not found for buffer_type %x, is_secure %d\n",
-			__func__, buffer_type, is_secure);
-
-	return match;
+	if (smem->handle)
+		dma_free_attrs(client->dev, smem->size, smem->handle,
+				smem->device_addr, smem->attrs);
+	smem->handle = NULL;
+	smem->kvaddr = NULL;
+	smem->device_addr = 0x0;
+	return 0;
 }

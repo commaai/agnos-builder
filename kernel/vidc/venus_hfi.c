@@ -11,50 +11,22 @@
  *
  */
 
-#include <asm/dma-iommu.h>
-#include <asm/memory.h>
-#include <linux/clk/qcom.h>
-#include <linux/coresight-stm.h>
 #include <linux/delay.h>
-#include <linux/devfreq.h>
 #include <linux/hash.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
-#include <linux/iommu.h>
 #include <linux/iopoll.h>
-#include <linux/of.h>
-#include <linux/pm_qos.h>
-#include <linux/regulator/consumer.h>
+#include <linux/platform_device.h>
+#include <linux/pm_opp.h>
+#include <linux/pm_runtime.h>
 #include <linux/slab.h>
 #include <linux/workqueue.h>
-#include <linux/platform_device.h>
-#include <linux/soc/qcom/llcc-qcom.h>
-#include <soc/qcom/scm.h>
-#include <soc/qcom/smem.h>
-#include <soc/qcom/subsystem_restart.h>
 #include "hfi_packetization.h"
 #include "msm_vidc_debug.h"
 #include "venus_hfi.h"
 #include "vidc_hfi_io.h"
 
-#define FIRMWARE_SIZE			0X00A00000
-#define REG_ADDR_OFFSET_BITMASK	0x000FFFFF
-
 static struct hal_device_data hal_ctxt;
-
-#define TZBSP_MEM_PROTECT_VIDEO_VAR 0x8
-struct tzbsp_memprot {
-	u32 cp_start;
-	u32 cp_size;
-	u32 cp_nonpixel_start;
-	u32 cp_nonpixel_size;
-};
-
-struct tzbsp_resp {
-	int ret;
-};
-
-#define TZBSP_VIDEO_SET_STATE 0xa
 
 /* Poll interval in uS */
 #define POLL_INTERVAL_US 50
@@ -62,29 +34,18 @@ struct tzbsp_resp {
 #define VENUS_AXI_HALT_ACK_TIMEOUT_US		500000
 
 
-enum tzbsp_video_state {
-	TZBSP_VIDEO_STATE_SUSPEND = 0,
-	TZBSP_VIDEO_STATE_RESUME = 1,
-	TZBSP_VIDEO_STATE_RESTORE_THRESHOLD = 2,
-};
-
-struct tzbsp_video_set_state_req {
-	u32 state; /* should be tzbsp_video_state enum value */
-	u32 spare; /* reserved for future, should be zero */
-};
-
-const struct msm_vidc_gov_data DEFAULT_BUS_VOTE = {
+static const struct msm_vidc_gov_data DEFAULT_BUS_VOTE = {
 	.data = NULL,
 	.data_count = 0,
 };
 
-const int max_packets = 1000;
+static const int max_packets = 1000;
 
 static void venus_hfi_pm_handler(struct work_struct *work);
 static DECLARE_DELAYED_WORK(venus_hfi_pm_work, venus_hfi_pm_handler);
 static inline int __resume(struct venus_hfi_device *device);
 static inline int __suspend(struct venus_hfi_device *device);
-static int __disable_regulators(struct venus_hfi_device *device);
+static void __disable_regulators(struct venus_hfi_device *device);
 static int __enable_regulators(struct venus_hfi_device *device);
 static inline int __prepare_enable_clks(struct venus_hfi_device *device);
 static inline void __disable_unprepare_clks(struct venus_hfi_device *device);
@@ -94,12 +55,10 @@ static struct hal_session *__get_session(struct venus_hfi_device *device,
 		u32 session_id);
 static bool __is_session_valid(struct venus_hfi_device *device,
 		struct hal_session *session, const char *func);
-static int __set_clocks(struct venus_hfi_device *device, u32 freq);
 static int __iface_cmdq_write(struct venus_hfi_device *device,
 					void *pkt);
 static int __load_fw(struct venus_hfi_device *device);
 static void __unload_fw(struct venus_hfi_device *device);
-static int __tzbsp_set_video_state(enum tzbsp_video_state state);
 
 /**
  * Utility function to enforce some of our assumptions.  Spam calls to this
@@ -141,39 +100,28 @@ static void __dump_packet(u8 *packet, enum vidc_msg_prio log_level)
 	}
 }
 
-static int __acquire_regulator(struct regulator_info *rinfo,
-				struct venus_hfi_device *device)
+static int __acquire_regulator(struct regulator_info *rinfo)
 {
 	int rc = 0;
 
 	if (rinfo->has_hw_power_collapse) {
-		rc = regulator_set_mode(rinfo->regulator,
-				REGULATOR_MODE_NORMAL);
-		if (rc) {
-			/*
-			 * This is somewhat fatal, but nothing we can do
-			 * about it. We can't disable the regulator w/o
-			 * getting it back under s/w control
-			 */
+		/* Waits until the power domain is on */
+		rc = dev_pm_genpd_set_hwmode(rinfo->pd, false);
+		if (rc)
 			dprintk(VIDC_WARN,
-				"Failed to acquire regulator control: %s\n",
-					rinfo->name);
-		} else {
-
-			dprintk(VIDC_DBG,
-					"Acquire regulator control from HW: %s\n",
-					rinfo->name);
-
-		}
-	}
-
-	if (!regulator_is_enabled(rinfo->regulator)) {
-		dprintk(VIDC_WARN, "Regulator is not enabled %s\n",
-			rinfo->name);
-		msm_vidc_res_handle_fatal_hw_error(device->res, true);
+				"Failed to acquire regulator control: %s: %d\n",
+				rinfo->name, rc);
 	}
 
 	return rc;
+}
+
+static void __acquire_regulators(struct venus_hfi_device *device)
+{
+	struct regulator_info *rinfo;
+
+	venus_hfi_for_each_regulator_reverse(device, rinfo)
+		__acquire_regulator(rinfo);
 }
 
 static int __hand_off_regulator(struct regulator_info *rinfo)
@@ -181,17 +129,15 @@ static int __hand_off_regulator(struct regulator_info *rinfo)
 	int rc = 0;
 
 	if (rinfo->has_hw_power_collapse) {
-		rc = regulator_set_mode(rinfo->regulator,
-				REGULATOR_MODE_FAST);
-		if (rc) {
+		rc = dev_pm_genpd_set_hwmode(rinfo->pd, true);
+		if (rc)
 			dprintk(VIDC_WARN,
-				"Failed to hand off regulator control: %s\n",
-					rinfo->name);
-		} else {
+				"Failed to hand off regulator control: %s: %d\n",
+				rinfo->name, rc);
+		else
 			dprintk(VIDC_DBG,
-					"Hand off regulator control to HW: %s\n",
-					rinfo->name);
-		}
+				"Hand off regulator control to HW: %s\n",
+				rinfo->name);
 	}
 
 	return rc;
@@ -215,8 +161,8 @@ static int __hand_off_regulators(struct venus_hfi_device *device)
 
 	return rc;
 err_reg_handoff_failed:
-	venus_hfi_for_each_regulator_reverse_continue(device, rinfo, c)
-		__acquire_regulator(rinfo, device);
+	venus_hfi_for_each_regulator_reverse_continue(device, rinfo, c - 1)
+		__acquire_regulator(rinfo);
 
 	return rc;
 }
@@ -410,8 +356,7 @@ static int __read_queue(struct vidc_iface_q_info *qinfo, u8 *packet,
 }
 
 static int __smem_alloc(struct venus_hfi_device *dev,
-			struct vidc_mem_addr *mem, u32 size, u32 align,
-			u32 flags, u32 usage)
+			struct vidc_mem_addr *mem, u32 size, u32 usage)
 {
 	struct msm_smem *alloc = &mem->mem_data;
 	int rc = 0;
@@ -421,9 +366,8 @@ static int __smem_alloc(struct venus_hfi_device *dev,
 		return -EINVAL;
 	}
 
-	dprintk(VIDC_INFO, "start to alloc size: %d, flags: %d\n", size, flags);
-	rc = msm_smem_alloc(dev->hal_client, size, align, flags,
-		usage, 1, alloc);
+	dprintk(VIDC_INFO, "start to alloc size: %d\n", size);
+	rc = msm_smem_alloc(dev->hal_client, size, usage, 1, alloc);
 	if (rc) {
 		dprintk(VIDC_ERR, "Alloc failed\n");
 		rc = -ENOMEM;
@@ -432,12 +376,6 @@ static int __smem_alloc(struct venus_hfi_device *dev,
 
 	dprintk(VIDC_DBG, "__smem_alloc: ptr = %pK, size = %d\n",
 			alloc->kvaddr, size);
-	rc = msm_smem_cache_operations(dev->hal_client, alloc->handle, 0,
-			alloc->size, SMEM_CACHE_CLEAN);
-	if (rc) {
-		dprintk(VIDC_WARN, "Failed to clean cache\n");
-	}
-
 	mem->mem_size = alloc->size;
 	mem->align_virtual_addr = alloc->kvaddr;
 	mem->align_device_addr = alloc->device_addr;
@@ -522,6 +460,26 @@ static int __read_register(struct venus_hfi_device *device, u32 reg)
 	return rc;
 }
 
+static int __set_bus_bw(struct bus_info *bus, u32 kbps)
+{
+	int rc;
+
+	/* This runs for every frame, and an unchanged vote isn't free */
+	if (kbps == bus->kbps)
+		return 0;
+
+	rc = icc_set_bw(bus->path, kbps, 0);
+	if (rc) {
+		dprintk(VIDC_ERR, "Failed voting bus %s to ab %u\n: %d",
+			bus->name, kbps, rc);
+		return rc;
+	}
+	bus->kbps = kbps;
+	dprintk(VIDC_PROF, "Voting bus %s to ab %u kBps\n",
+		bus->name, kbps);
+	return 0;
+}
+
 static int __unvote_buses(struct venus_hfi_device *device)
 {
 	int rc = 0;
@@ -532,18 +490,11 @@ static int __unvote_buses(struct venus_hfi_device *device)
 	device->bus_vote.data_count = 0;
 
 	venus_hfi_for_each_bus(device, bus) {
-		unsigned long zero = 0;
-
-		if (!bus->is_prfm_gov_used)
-			rc = devfreq_suspend_device(bus->devfreq);
-		else
-			rc = __devfreq_target(bus->dev, &zero, 0);
-
+		rc = __set_bus_bw(bus, 0);
 		if (rc)
-			goto err_unknown_device;
+			break;
 	}
 
-err_unknown_device:
 	return rc;
 }
 
@@ -575,16 +526,15 @@ no_data_count:
 	device->bus_vote.data_count = num_data;
 
 	venus_hfi_for_each_bus(device, bus) {
-		if (bus && bus->devfreq) {
-			if (!bus->is_prfm_gov_used) {
-				rc = devfreq_resume_device(bus->devfreq);
-				if (rc)
-					goto err_no_mem;
-			} else {
-				bus->devfreq->nb.notifier_call(
-					&bus->devfreq->nb, 0, NULL);
-			}
-		}
+		u32 kbps = bus->range[1];
+
+		if (!bus->is_prfm_gov_used)
+			kbps = clamp_t(unsigned long,
+				msm_vidc_ddr_kbps(&device->bus_vote),
+				bus->range[0], bus->range[1]);
+		rc = __set_bus_bw(bus, kbps);
+		if (rc)
+			break;
 	}
 
 err_no_mem:
@@ -606,42 +556,6 @@ static int venus_hfi_vote_buses(void *dev, struct vidc_bus_vote_data *d, int n)
 	return rc;
 
 }
-static int __tzbsp_set_video_state(enum tzbsp_video_state state)
-{
-	struct tzbsp_video_set_state_req cmd = {0};
-	int tzbsp_rsp = 0;
-	int rc = 0;
-	struct scm_desc desc = {0};
-
-	desc.args[0] = cmd.state = state;
-	desc.args[1] = cmd.spare = 0;
-	desc.arginfo = SCM_ARGS(2);
-
-	if (!is_scm_armv8()) {
-		rc = scm_call(SCM_SVC_BOOT, TZBSP_VIDEO_SET_STATE, &cmd,
-				sizeof(cmd), &tzbsp_rsp, sizeof(tzbsp_rsp));
-	} else {
-		rc = scm_call2(SCM_SIP_FNID(SCM_SVC_BOOT,
-				TZBSP_VIDEO_SET_STATE), &desc);
-		tzbsp_rsp = desc.ret[0];
-	}
-
-	if (rc) {
-		dprintk(VIDC_ERR, "Failed scm_call %d\n", rc);
-		return rc;
-	}
-
-	dprintk(VIDC_DBG, "Set state %d, resp %d\n", state, tzbsp_rsp);
-	if (tzbsp_rsp) {
-		dprintk(VIDC_ERR,
-				"Failed to set video core state to suspend: %d\n",
-				tzbsp_rsp);
-		return -EINVAL;
-	}
-
-	return 0;
-}
-
 static inline int __boot_firmware(struct venus_hfi_device *device)
 {
 	int rc = 0;
@@ -731,30 +645,59 @@ static enum hal_default_properties venus_hfi_get_default_properties(void *dev)
 	return prop;
 }
 
-static int __set_clocks(struct venus_hfi_device *device, u32 freq)
+static int __set_clock_rate(struct venus_hfi_device *device, u32 freq)
 {
+	struct device *dev = &device->res->pdev->dev;
+	unsigned long rate = freq;
+	struct dev_pm_opp *opp;
 	struct clock_info *cl;
-	int rc = 0;
+	int rc;
+
+	/* The core clock, and the CX corner it needs */
+	opp = dev_pm_opp_find_freq_ceil(dev, &rate);
+	if (IS_ERR(opp)) {
+		rc = PTR_ERR(opp);
+		dprintk(VIDC_ERR, "No operating point for %u: %d\n", freq, rc);
+		return rc;
+	}
+	/*
+	 * This runs for every frame. The clocks end up a few Hz off the rate
+	 * asked for, so the clock framework would program them again each time.
+	 */
+	if (rate == device->clk_rate) {
+		dev_pm_opp_put(opp);
+		return 0;
+	}
+	device->clk_rate = 0;
+	rc = dev_pm_opp_set_opp(dev, opp);
+	dev_pm_opp_put(opp);
+	if (rc) {
+		dprintk(VIDC_ERR, "Failed to set core clock rate %lu: %d\n",
+			rate, rc);
+		return rc;
+	}
 
 	venus_hfi_for_each_clock(device, cl) {
-		if (cl->disable_memcore_only)
+		if (!cl->has_scaling || cl == device->res->clock_set.clock_tbl)
 			continue;
-		if (cl->has_scaling) {/* has_scaling */
-			device->clk_freq = freq;
-			rc = clk_set_rate(cl->clk, freq);
-			if (rc) {
-				dprintk(VIDC_ERR,
-					"Failed to set clock rate %u %s: %d %s\n",
-					freq, cl->name, rc, __func__);
-				return rc;
-			}
-
-			dprintk(VIDC_PROF, "Scaling clock %s to %u\n",
-					cl->name, freq);
+		rc = clk_set_rate(cl->clk, rate);
+		if (rc) {
+			dprintk(VIDC_ERR,
+				"Failed to set clock rate %lu %s: %d %s\n",
+				rate, cl->name, rc, __func__);
+			return rc;
 		}
 	}
 
+	device->clk_rate = rate;
+	dprintk(VIDC_PROF, "Scaling clocks to %lu\n", rate);
 	return 0;
+}
+
+static int __set_clocks(struct venus_hfi_device *device, u32 freq)
+{
+	device->clk_freq = freq;
+	return __set_clock_rate(device, freq);
 }
 
 static int venus_hfi_scale_clocks(void *dev, u32 freq)
@@ -1017,7 +960,7 @@ static int __interface_queues_init(struct venus_hfi_device *dev)
 
 	q_size = SHARED_QSIZE - ALIGNED_SFR_SIZE - ALIGNED_QDSS_SIZE;
 	mem_addr = &dev->mem_addr;
-	rc = __smem_alloc(dev, mem_addr, q_size, 1, 0,
+	rc = __smem_alloc(dev, mem_addr, q_size,
 			HAL_BUFFER_INTERNAL_CMD_QUEUE);
 	if (rc) {
 		dprintk(VIDC_ERR, "iface_q_table_alloc_fail\n");
@@ -1044,7 +987,7 @@ static int __interface_queues_init(struct venus_hfi_device *dev)
 	}
 
 	rc = __smem_alloc(dev, mem_addr,
-			ALIGNED_SFR_SIZE, 1, 0,
+			ALIGNED_SFR_SIZE,
 			HAL_BUFFER_INTERNAL_CMD_QUEUE);
 	if (rc) {
 		dprintk(VIDC_WARN, "sfr_alloc_fail: SFR not will work\n");
@@ -1060,7 +1003,7 @@ static int __interface_queues_init(struct venus_hfi_device *dev)
 			dev->iface_q_table.align_virtual_addr;
 	q_tbl_hdr->qtbl_version = 0;
 	q_tbl_hdr->device_addr = (void *)dev;
-	strlcpy(q_tbl_hdr->name, "msm_v4l2_vidc", sizeof(q_tbl_hdr->name));
+	strscpy(q_tbl_hdr->name, "msm_v4l2_vidc", sizeof(q_tbl_hdr->name));
 	q_tbl_hdr->qtbl_size = VIDC_IFACEQ_TABLE_SIZE;
 	q_tbl_hdr->qtbl_qhdr0_offset = sizeof(struct hfi_queue_table_header);
 	q_tbl_hdr->qtbl_qhdr_size = sizeof(struct hfi_queue_header);
@@ -1088,7 +1031,8 @@ static int __interface_queues_init(struct venus_hfi_device *dev)
 	q_hdr->qhdr_rx_req = 0;
 
 	vsfr = (struct hfi_sfr_struct *) dev->sfr.align_virtual_addr;
-	vsfr->bufSize = ALIGNED_SFR_SIZE;
+	if (vsfr)
+		vsfr->bufSize = ALIGNED_SFR_SIZE;
 
 	__setup_ucregion_memory_map(dev);
 	return 0;
@@ -1219,17 +1163,12 @@ static int venus_hfi_core_init(void *device)
 	__set_state(dev, VENUS_STATE_INIT);
 
 	if (!dev->hal_client) {
-		dev->hal_client = msm_smem_new_client(
-				SMEM_ION, dev->res, MSM_VIDC_UNKNOWN);
+		dev->hal_client = msm_smem_new_client(dev->res);
 		if (dev->hal_client == NULL) {
-			dprintk(VIDC_ERR, "Failed to alloc ION_Client\n");
+			dprintk(VIDC_ERR, "Failed to alloc smem client\n");
 			rc = -ENODEV;
 			goto err_core_init;
 		}
-
-		dprintk(VIDC_DBG, "Dev_Virt: %pa, Reg_Virt: %pK\n",
-			&dev->hal_data->firmware_base,
-			dev->hal_data->register_base);
 
 		rc = __interface_queues_init(dev);
 		if (rc) {
@@ -1540,9 +1479,6 @@ static void __session_clean(struct hal_session *session)
 			break;
 		}
 	}
-	/* Poison the session handle with zeros */
-	*session = (struct hal_session){ {0} };
-	kfree(session);
 }
 
 static int venus_hfi_session_clean(void *session)
@@ -1612,16 +1548,17 @@ static int venus_hfi_session_init(void *device, void *session_id,
 		goto err_session_init_fail;
 	}
 
-	*new_session = s;
 	if (__iface_cmdq_write(dev, &pkt))
 		goto err_session_init_fail;
 
+	*new_session = s;
 	mutex_unlock(&dev->lock);
 	return 0;
 
 err_session_init_fail:
 	if (s)
 		__session_clean(s);
+	kfree(s);
 	*new_session = NULL;
 	mutex_unlock(&dev->lock);
 	return -EINVAL;
@@ -2353,7 +2290,7 @@ static void __flush_debug_queue(struct venus_hfi_device *device, u8 *packet)
 	}
 
 	if (!packet) {
-		packet = kzalloc(VIDC_IFACEQ_VAR_HUGE_PKT_SIZE, GFP_TEMPORARY);
+		packet = kzalloc(VIDC_IFACEQ_VAR_HUGE_PKT_SIZE, GFP_KERNEL);
 		if (!packet) {
 			dprintk(VIDC_ERR, "In %s() Fail to allocate mem\n",
 				__func__);
@@ -2624,13 +2561,20 @@ err_no_work:
 		i < num_responses; ++i) {
 		struct msm_vidc_cb_info *r = &device->response_pkt[i];
 
-		if (!__core_in_valid_state(device)) {
+		/*
+		 * A SYS_ERROR invalidated the state itself, and it's what gets
+		 * the firmware restarted.
+		 */
+		if (!__core_in_valid_state(device) &&
+				r->response_type != HAL_SYS_ERROR) {
 			dprintk(VIDC_ERR,
-				"Ignore responses from %d to %d as device is in invalid state\n",
+				"Ignore response %d of %d as device is in invalid state\n",
 				(i + 1), num_responses);
-			break;
+			continue;
 		}
 		device->callback(r->response_type, &r->response);
+		if (r->response_type == HAL_SYS_ERROR)
+			break;
 	}
 
 	/* We need re-enable the irq which was disabled in ISR handler */
@@ -2672,93 +2616,33 @@ static int __init_regs_and_interrupts(struct venus_hfi_device *device,
 	}
 
 	hal->irq = res->irq;
-	hal->firmware_base = res->firmware_base;
-	hal->register_base = devm_ioremap_nocache(&res->pdev->dev,
-			res->register_base, res->register_size);
+	hal->register_base = res->register_virt;
 	hal->register_size = res->register_size;
-	if (!hal->register_base) {
-		dprintk(VIDC_ERR,
-			"could not map reg addr %pa of size %d\n",
-			&res->register_base, res->register_size);
-		goto error_irq_fail;
-	}
-
 	device->hal_data = hal;
-	rc = request_irq(res->irq, venus_hfi_isr, IRQF_TRIGGER_HIGH,
+	rc = request_irq(res->irq, venus_hfi_isr,
+			IRQF_TRIGGER_HIGH | IRQF_NO_AUTOEN,
 			"msm_vidc", device);
 	if (unlikely(rc)) {
 		dprintk(VIDC_ERR, "() :request_irq failed\n");
 		goto error_irq_fail;
 	}
 
-	disable_irq_nosync(res->irq);
-	dprintk(VIDC_INFO,
-		"firmware_base = %pa, register_base = %pa, register_size = %d\n",
-		&res->firmware_base, &res->register_base,
-		res->register_size);
+	dprintk(VIDC_INFO, "register_base = %pa, register_size = %d\n",
+		&res->register_base, res->register_size);
 	return rc;
 
 error_irq_fail:
+	device->hal_data = NULL;
 	kfree(hal);
 err_core_init:
 	return rc;
 
 }
 
-static inline void __deinit_clocks(struct venus_hfi_device *device)
-{
-	struct clock_info *cl;
-
-	device->clk_freq = 0;
-	venus_hfi_for_each_clock_reverse(device, cl) {
-		if (cl->clk) {
-			clk_put(cl->clk);
-			cl->clk = NULL;
-		}
-	}
-}
-
-static inline int __init_clocks(struct venus_hfi_device *device)
-{
-	int rc = 0;
-	struct clock_info *cl = NULL;
-
-	if (!device) {
-		dprintk(VIDC_ERR, "Invalid params: %pK\n", device);
-		return -EINVAL;
-	}
-
-	venus_hfi_for_each_clock(device, cl) {
-
-		dprintk(VIDC_DBG, "%s: scalable? %d, count %d\n",
-				cl->name, cl->has_scaling, cl->count);
-	}
-
-	venus_hfi_for_each_clock(device, cl) {
-		if (!cl->clk) {
-			cl->clk = clk_get(&device->res->pdev->dev, cl->name);
-			if (IS_ERR_OR_NULL(cl->clk)) {
-				dprintk(VIDC_ERR,
-					"Failed to get clock: %s\n", cl->name);
-				rc = PTR_ERR(cl->clk) ?: -EINVAL;
-				cl->clk = NULL;
-				goto err_clk_get;
-			}
-		}
-	}
-	device->clk_freq = 0;
-	return 0;
-
-err_clk_get:
-	__deinit_clocks(device);
-	return rc;
-}
-
 
 static inline void __disable_unprepare_clks(struct venus_hfi_device *device)
 {
 	struct clock_info *cl;
-	int rc = 0;
 
 	if (!device) {
 		dprintk(VIDC_ERR, "Invalid params: %pK\n", device);
@@ -2766,29 +2650,18 @@ static inline void __disable_unprepare_clks(struct venus_hfi_device *device)
 	}
 
 	venus_hfi_for_each_clock_reverse(device, cl) {
-		if (cl->disable_memcore_only)
-			continue;
 		dprintk(VIDC_DBG, "Clock: %s disable and unprepare\n",
 				cl->name);
-		rc = clk_set_flags(cl->clk, CLKFLAG_NORETAIN_PERIPH);
-		if (rc) {
-			dprintk(VIDC_WARN,
-				"Failed set flag NORETAIN_PERIPH %s\n",
-					cl->name);
-		}
-		rc = clk_set_flags(cl->clk, CLKFLAG_NORETAIN_MEM);
-		if (rc) {
-			dprintk(VIDC_WARN,
-				"Failed set flag NORETAIN_MEM %s\n",
-					cl->name);
-		}
 		clk_disable_unprepare(cl->clk);
 	}
+	/* No more need for a CX corner */
+	dev_pm_opp_set_opp(&device->res->pdev->dev, NULL);
+	device->clk_rate = 0;
 }
 
 static inline int __prepare_enable_clks(struct venus_hfi_device *device)
 {
-	struct clock_info *cl = NULL, *cl_fail = NULL;
+	struct clock_info *cl = NULL;
 	int rc = 0, c = 0;
 
 	if (!device) {
@@ -2796,36 +2669,19 @@ static inline int __prepare_enable_clks(struct venus_hfi_device *device)
 		return -EINVAL;
 	}
 
-	venus_hfi_for_each_clock(device, cl) {
-		/* MEM CORE is ON by default. Unset it for unused clocks*/
-		if (cl->disable_memcore_only) {
-			clk_set_flags(cl->clk, CLKFLAG_NORETAIN_MEM);
-			continue;
-		}
-		/*
-		 * For the clocks we control, set the rate prior to preparing
-		 * them.  Since we don't really have a load at this point, scale
-		 * it to the lowest frequency possible
-		 */
-		if (cl->has_scaling)
-			clk_set_rate(cl->clk, clk_round_rate(cl->clk, 0));
+	/*
+	 * For the clocks we control, set the rate prior to preparing
+	 * them.  Since we don't really have a load at this point, scale
+	 * it to the lowest frequency possible
+	 */
+	rc = __set_clock_rate(device, 0);
+	if (rc)
+		return rc;
 
-		rc = clk_set_flags(cl->clk, CLKFLAG_RETAIN_PERIPH);
-		if (rc) {
-			dprintk(VIDC_WARN,
-				"Failed set flag RETAIN_PERIPH %s\n",
-					cl->name);
-		}
-		rc = clk_set_flags(cl->clk, CLKFLAG_RETAIN_MEM);
-		if (rc) {
-			dprintk(VIDC_WARN,
-				"Failed set flag RETAIN_MEM %s\n",
-					cl->name);
-		}
+	venus_hfi_for_each_clock(device, cl) {
 		rc = clk_prepare_enable(cl->clk);
 		if (rc) {
 			dprintk(VIDC_ERR, "Failed to enable clocks\n");
-			cl_fail = cl;
 			goto fail_clk_enable;
 		}
 
@@ -2838,286 +2694,112 @@ static inline int __prepare_enable_clks(struct venus_hfi_device *device)
 	return rc;
 
 fail_clk_enable:
-	venus_hfi_for_each_clock_reverse_continue(device, cl, c) {
-		if (cl->disable_memcore_only)
-			continue;
+	venus_hfi_for_each_clock_reverse_continue(device, cl, c - 1) {
 		dprintk(VIDC_ERR, "Clock: %s disable and unprepare\n",
 			cl->name);
 		clk_disable_unprepare(cl->clk);
 	}
+	dev_pm_opp_set_opp(&device->res->pdev->dev, NULL);
+	device->clk_rate = 0;
 
 	return rc;
 }
 
-static void __deinit_bus(struct venus_hfi_device *device)
+/* Everything that can make the probe wait for another driver */
+int venus_hfi_get_resources(struct msm_vidc_platform_resources *res)
 {
-	struct bus_info *bus = NULL;
+	const char *pd_names[VIDC_MAX_REGULATORS];
+	const struct dev_pm_domain_attach_data pd_data = {
+		.pd_names = pd_names,
+		.num_pd_names = res->regulator_set.count,
+		.pd_flags = PD_FLAG_NO_DEV_LINK,
+	};
+	/* The clocks need this one at a corner that matches their rate */
+	const struct dev_pm_domain_attach_data cx_data = {
+		.pd_names = (const char *[]) { "cx" },
+		.num_pd_names = 1,
+		.pd_flags = PD_FLAG_DEV_LINK_ON | PD_FLAG_REQUIRED_OPP,
+	};
+	struct device *dev = &res->pdev->dev;
+	int i, rc;
 
-	if (!device)
-		return;
+	if (!vidc_firmware_available())
+		return -EPROBE_DEFER;
 
-	kfree(device->bus_vote.data);
-	device->bus_vote = DEFAULT_BUS_VOTE;
+	for (i = 0; i < res->clock_set.count; i++) {
+		struct clock_info *cl = &res->clock_set.clock_tbl[i];
 
-	venus_hfi_for_each_bus_reverse(device, bus) {
-		devfreq_remove_device(bus->devfreq);
-		bus->devfreq = NULL;
-		dev_set_drvdata(bus->dev, NULL);
-
-		msm_bus_scale_unregister(bus->client);
-		bus->client = NULL;
+		cl->clk = devm_clk_get(dev, cl->name);
+		if (IS_ERR(cl->clk))
+			return dev_err_probe(dev, PTR_ERR(cl->clk),
+					"failed to get clock %s\n", cl->name);
 	}
-}
 
-static int __init_bus(struct venus_hfi_device *device)
-{
-	struct bus_info *bus = NULL;
-	int rc = 0;
+	for (i = 0; i < res->bus_set.count; i++) {
+		struct bus_info *bus = &res->bus_set.bus_tbl[i];
 
-	if (!device)
+		bus->path = devm_of_icc_get(dev, bus->name);
+		if (IS_ERR(bus->path))
+			return dev_err_probe(dev, PTR_ERR(bus->path),
+					"failed to get bus %s\n", bus->name);
+	}
+
+	if (WARN_ON(res->regulator_set.count > VIDC_MAX_REGULATORS))
 		return -EINVAL;
+	for (i = 0; i < res->regulator_set.count; i++)
+		pd_names[i] = res->regulator_set.regulator_tbl[i].name;
+	rc = devm_pm_domain_attach_list(dev, &pd_data, &res->pd_list);
+	if (rc < 0)
+		return dev_err_probe(dev, rc, "failed to get power domains\n");
+	for (i = 0; i < res->regulator_set.count; i++)
+		res->regulator_set.regulator_tbl[i].pd = res->pd_list->pd_devs[i];
 
-	venus_hfi_for_each_bus(device, bus) {
-		struct devfreq_dev_profile profile = {
-			.initial_freq = 0,
-			.polling_ms = INT_MAX,
-			.freq_table = NULL,
-			.max_state = 0,
-			.target = __devfreq_target,
-			.get_dev_status = __devfreq_get_status,
-			.exit = NULL,
-		};
+	rc = devm_pm_domain_attach_list(dev, &cx_data, &res->cx_list);
+	if (rc < 0)
+		return dev_err_probe(dev, rc, "failed to get cx\n");
 
-		if (!strcmp(bus->governor, "msm-vidc-llcc")) {
-			if (msm_vidc_syscache_disable) {
-				dprintk(VIDC_DBG,
-					 "Skipping LLC bus init %s: %s\n",
-				bus->name, bus->governor);
-				continue;
-			}
-		}
+	rc = devm_pm_opp_set_clkname(dev, res->clock_set.clock_tbl[0].name);
+	if (rc)
+		return rc;
+	rc = devm_pm_opp_of_add_table(dev);
+	if (rc)
+		return dev_err_probe(dev, rc, "failed to get operating points\n");
 
-		/*
-		 * This is stupid, but there's no other easy way to ahold
-		 * of struct bus_info in venus_hfi_devfreq_*()
-		 */
-		WARN(dev_get_drvdata(bus->dev), "%s's drvdata already set\n",
-				dev_name(bus->dev));
-		dev_set_drvdata(bus->dev, device);
-
-		bus->client = msm_bus_scale_register(bus->master, bus->slave,
-				bus->name, false);
-		if (IS_ERR_OR_NULL(bus->client)) {
-			rc = PTR_ERR(bus->client) ?: -EBADHANDLE;
-			dprintk(VIDC_ERR, "Failed to register bus %s: %d\n",
-					bus->name, rc);
-			bus->client = NULL;
-			goto err_add_dev;
-		}
-
-		bus->devfreq_prof = profile;
-		bus->devfreq = devfreq_add_device(bus->dev,
-				&bus->devfreq_prof, bus->governor, NULL);
-		if (IS_ERR_OR_NULL(bus->devfreq)) {
-			rc = PTR_ERR(bus->devfreq) ?: -EBADHANDLE;
-			dprintk(VIDC_ERR,
-					"Failed to add devfreq device for bus %s and governor %s: %d\n",
-					bus->name, bus->governor, rc);
-			bus->devfreq = NULL;
-			goto err_add_dev;
-		}
-
-		/*
-		 * Devfreq starts monitoring immediately, since we are just
-		 * initializing stuff at this point, force it to suspend
-		 */
-		devfreq_suspend_device(bus->devfreq);
-	}
-
-	return 0;
-
-err_add_dev:
-	__deinit_bus(device);
-	return rc;
-}
-
-static void __deinit_regulators(struct venus_hfi_device *device)
-{
-	struct regulator_info *rinfo = NULL;
-
-	venus_hfi_for_each_regulator_reverse(device, rinfo) {
-		if (rinfo->regulator) {
-			regulator_put(rinfo->regulator);
-			rinfo->regulator = NULL;
-		}
-	}
-}
-
-static int __init_regulators(struct venus_hfi_device *device)
-{
-	int rc = 0;
-	struct regulator_info *rinfo = NULL;
-
-	venus_hfi_for_each_regulator(device, rinfo) {
-		rinfo->regulator = regulator_get(&device->res->pdev->dev,
-				rinfo->name);
-		if (IS_ERR_OR_NULL(rinfo->regulator)) {
-			rc = PTR_ERR(rinfo->regulator) ?: -EBADHANDLE;
-			dprintk(VIDC_ERR, "Failed to get regulator: %s\n",
-					rinfo->name);
-			rinfo->regulator = NULL;
-			goto err_reg_get;
-		}
-	}
-
-	return 0;
-
-err_reg_get:
-	__deinit_regulators(device);
-	return rc;
+	return devm_pm_runtime_enable(dev);
 }
 
 static int __init_resources(struct venus_hfi_device *device,
 				struct msm_vidc_platform_resources *res)
 {
-	int rc = 0;
-
-	rc = __init_regulators(device);
-	if (rc) {
-		dprintk(VIDC_ERR, "Failed to get all regulators\n");
-		return -ENODEV;
-	}
-
-	rc = __init_clocks(device);
-	if (rc) {
-		dprintk(VIDC_ERR, "Failed to init clocks\n");
-		rc = -ENODEV;
-		goto err_init_clocks;
-	}
-
-	rc = __init_bus(device);
-	if (rc) {
-		dprintk(VIDC_ERR, "Failed to init bus: %d\n", rc);
-		goto err_init_bus;
-	}
-
+	device->clk_freq = 0;
 	device->sys_init_capabilities =
-		kzalloc(sizeof(struct msm_vidc_capability)
-		* VIDC_MAX_SESSIONS, GFP_TEMPORARY);
+		kcalloc(VIDC_MAX_SESSIONS, sizeof(struct msm_vidc_capability),
+			GFP_KERNEL);
+	if (!device->sys_init_capabilities)
+		return -ENOMEM;
 
-	return rc;
-
-err_init_bus:
-	__deinit_clocks(device);
-err_init_clocks:
-	__deinit_regulators(device);
-	return rc;
+	return 0;
 }
 
 static void __deinit_resources(struct venus_hfi_device *device)
 {
-	__deinit_bus(device);
-	__deinit_clocks(device);
-	__deinit_regulators(device);
+	kfree(device->bus_vote.data);
+	device->bus_vote = DEFAULT_BUS_VOTE;
+	device->clk_freq = 0;
 	kfree(device->sys_init_capabilities);
 	device->sys_init_capabilities = NULL;
 }
 
-static int __protect_cp_mem(struct venus_hfi_device *device)
+static void __disable_regulator(struct regulator_info *rinfo)
 {
-	struct tzbsp_memprot memprot;
-	unsigned int resp = 0;
-	int rc = 0;
-	struct context_bank_info *cb;
-	struct scm_desc desc = {0};
-
-	if (!device)
-		return -EINVAL;
-
-	memprot.cp_start = 0x0;
-	memprot.cp_size = 0x0;
-	memprot.cp_nonpixel_start = 0x0;
-	memprot.cp_nonpixel_size = 0x0;
-
-	list_for_each_entry(cb, &device->res->context_banks, list) {
-		if (!strcmp(cb->name, "venus_ns")) {
-			desc.args[1] = memprot.cp_size =
-				cb->addr_range.start;
-			dprintk(VIDC_DBG, "%s memprot.cp_size: %#x\n",
-				__func__, memprot.cp_size);
-		}
-
-		if (!strcmp(cb->name, "venus_sec_non_pixel")) {
-			desc.args[2] = memprot.cp_nonpixel_start =
-				cb->addr_range.start;
-			desc.args[3] = memprot.cp_nonpixel_size =
-				cb->addr_range.size;
-			dprintk(VIDC_DBG,
-				"%s memprot.cp_nonpixel_start: %#x size: %#x\n",
-				__func__, memprot.cp_nonpixel_start,
-				memprot.cp_nonpixel_size);
-		}
-	}
-
-	if (!is_scm_armv8()) {
-		rc = scm_call(SCM_SVC_MP, TZBSP_MEM_PROTECT_VIDEO_VAR, &memprot,
-			sizeof(memprot), &resp, sizeof(resp));
-	} else {
-		desc.arginfo = SCM_ARGS(4);
-		rc = scm_call2(SCM_SIP_FNID(SCM_SVC_MP,
-			       TZBSP_MEM_PROTECT_VIDEO_VAR), &desc);
-		resp = desc.ret[0];
-	}
-
-	if (rc) {
-		dprintk(VIDC_ERR, "Failed to protect memory(%d) response: %d\n",
-				rc, resp);
-	}
-
-	return rc;
-}
-
-static int __disable_regulator(struct regulator_info *rinfo,
-				struct venus_hfi_device *device)
-{
-	int rc = 0;
+	int rc;
 
 	dprintk(VIDC_DBG, "Disabling regulator %s\n", rinfo->name);
 
-	/*
-	 * This call is needed. Driver needs to acquire the control back
-	 * from HW in order to disable the regualtor. Else the behavior
-	 * is unknown.
-	 */
-
-	rc = __acquire_regulator(rinfo, device);
-	if (rc) {
-		/*
-		 * This is somewhat fatal, but nothing we can do
-		 * about it. We can't disable the regulator w/o
-		 * getting it back under s/w control
-		 */
-		dprintk(VIDC_WARN,
-			"Failed to acquire control on %s\n",
-			rinfo->name);
-
-		goto disable_regulator_failed;
-	}
-
-	rc = regulator_disable(rinfo->regulator);
-	if (rc) {
-		dprintk(VIDC_WARN,
-			"Failed to disable %s: %d\n",
+	rc = pm_runtime_put_sync(rinfo->pd);
+	if (rc < 0)
+		dprintk(VIDC_WARN, "Failed to disable %s: %d\n",
 			rinfo->name, rc);
-		goto disable_regulator_failed;
-	}
-
-	return 0;
-disable_regulator_failed:
-
-	/* Bring attention to this issue */
-	msm_vidc_res_handle_fatal_hw_error(device->res, true);
-	return rc;
 }
 
 static int __enable_hw_power_collapse(struct venus_hfi_device *device)
@@ -3145,7 +2827,7 @@ static int __enable_regulators(struct venus_hfi_device *device)
 	dprintk(VIDC_DBG, "Enabling regulators\n");
 
 	venus_hfi_for_each_regulator(device, rinfo) {
-		rc = regulator_enable(rinfo->regulator);
+		rc = pm_runtime_resume_and_get(rinfo->pd);
 		if (rc) {
 			dprintk(VIDC_ERR,
 					"Failed to enable %s: %d\n",
@@ -3161,23 +2843,20 @@ static int __enable_regulators(struct venus_hfi_device *device)
 	return 0;
 
 err_reg_enable_failed:
-	venus_hfi_for_each_regulator_reverse_continue(device, rinfo, c)
-		__disable_regulator(rinfo, device);
+	venus_hfi_for_each_regulator_reverse_continue(device, rinfo, c - 1)
+		__disable_regulator(rinfo);
 
 	return rc;
 }
 
-static int __disable_regulators(struct venus_hfi_device *device)
+static void __disable_regulators(struct venus_hfi_device *device)
 {
 	struct regulator_info *rinfo;
-	int rc = 0;
 
 	dprintk(VIDC_DBG, "Disabling regulators\n");
 
 	venus_hfi_for_each_regulator_reverse(device, rinfo)
-		__disable_regulator(rinfo, device);
-
-	return rc;
+		__disable_regulator(rinfo);
 }
 
 static int __venus_power_on(struct venus_hfi_device *device)
@@ -3186,6 +2865,13 @@ static int __venus_power_on(struct venus_hfi_device *device)
 
 	if (device->power_enabled)
 		return 0;
+
+	/* This turns CX on */
+	rc = pm_runtime_resume_and_get(&device->res->pdev->dev);
+	if (rc) {
+		dprintk(VIDC_ERR, "Failed to turn on CX, err: %d\n", rc);
+		return rc;
+	}
 
 	device->power_enabled = true;
 	/* Vote for all hardware resources */
@@ -3229,6 +2915,10 @@ static int __venus_power_on(struct venus_hfi_device *device)
 	if (__enable_hw_power_collapse(device))
 		dprintk(VIDC_ERR, "Failed to enabled inter-frame PC\n");
 
+	/* Off again once the core was idle for msm_vidc_pwr_collapse_delay */
+	cpu_latency_qos_add_request(&device->qos,
+			device->res->pm_qos_latency_us);
+
 	return rc;
 
 fail_enable_clks:
@@ -3237,6 +2927,7 @@ fail_enable_gdsc:
 	__unvote_buses(device);
 fail_vote_buses:
 	device->power_enabled = false;
+	pm_runtime_put_sync(&device->res->pdev->dev);
 	return rc;
 }
 
@@ -3245,17 +2936,24 @@ static void __venus_power_off(struct venus_hfi_device *device)
 	if (!device->power_enabled)
 		return;
 
+	cpu_latency_qos_remove_request(&device->qos);
+
 	if (!(device->intr_status & VIDC_WRAPPER_INTR_STATUS_A2HWD_BMSK))
 		disable_irq_nosync(device->hal_data->irq);
 	device->intr_status = 0;
 
+	/*
+	 * Driver needs to acquire the control back from HW in order to
+	 * disable the regulators, and that needs the clocks.
+	 */
+	__acquire_regulators(device);
 	__disable_unprepare_clks(device);
-	if (__disable_regulators(device))
-		dprintk(VIDC_WARN, "Failed to disable regulators\n");
+	__disable_regulators(device);
 
 	if (__unvote_buses(device))
 		dprintk(VIDC_WARN, "Failed to unvote for buses\n");
 	device->power_enabled = false;
+	pm_runtime_put_sync(&device->res->pdev->dev);
 }
 
 static inline int __suspend(struct venus_hfi_device *device)
@@ -3272,7 +2970,7 @@ static inline int __suspend(struct venus_hfi_device *device)
 
 	dprintk(VIDC_PROF, "Entering suspend\n");
 
-	rc = __tzbsp_set_video_state(TZBSP_VIDEO_STATE_SUSPEND);
+	rc = vidc_firmware_set_state(false);
 	if (rc) {
 		dprintk(VIDC_WARN, "Failed to suspend video core %d\n", rc);
 		goto err_tzbsp_suspend;
@@ -3308,7 +3006,7 @@ static inline int __resume(struct venus_hfi_device *device)
 	}
 
 	/* Reboot the firmware */
-	rc = __tzbsp_set_video_state(TZBSP_VIDEO_STATE_RESUME);
+	rc = vidc_firmware_set_state(true);
 	if (rc) {
 		dprintk(VIDC_ERR, "Failed to resume video core %d\n", rc);
 		goto err_set_video_state;
@@ -3331,7 +3029,7 @@ exit:
 		device->skip_pc_count = 0;
 	return rc;
 err_reset_core:
-	__tzbsp_set_video_state(TZBSP_VIDEO_STATE_SUSPEND);
+	vidc_firmware_set_state(false);
 err_set_video_state:
 	__venus_power_off(device);
 err_venus_power_on:
@@ -3362,33 +3060,22 @@ static int __load_fw(struct venus_hfi_device *device)
 		goto fail_venus_power_on;
 	}
 
-	if ((!device->res->use_non_secure_pil && !device->res->firmware_base)
-			|| device->res->use_non_secure_pil) {
-		if (!device->resources.fw.cookie)
-			device->resources.fw.cookie =
-				subsystem_get_with_fwname("venus",
-				device->res->fw_name);
-
-		if (IS_ERR_OR_NULL(device->resources.fw.cookie)) {
-			dprintk(VIDC_ERR, "Failed to download firmware\n");
-			device->resources.fw.cookie = NULL;
-			rc = -ENOMEM;
-			goto fail_load_fw;
-		}
+	rc = vidc_firmware_load(device->res);
+	if (rc) {
+		dprintk(VIDC_ERR, "Failed to download firmware\n");
+		goto fail_load_fw;
 	}
+	device->fw_loaded = true;
 
-	if (!device->res->use_non_secure_pil && !device->res->firmware_base) {
-		rc = __protect_cp_mem(device);
-		if (rc) {
-			dprintk(VIDC_ERR, "Failed to protect memory\n");
-			goto fail_protect_mem;
-		}
+	rc = vidc_firmware_protect_memory();
+	if (rc) {
+		dprintk(VIDC_ERR, "Failed to protect memory: %d\n", rc);
+		goto fail_protect_mem;
 	}
 	return rc;
 fail_protect_mem:
-	if (device->resources.fw.cookie)
-		subsystem_put(device->resources.fw.cookie);
-	device->resources.fw.cookie = NULL;
+	vidc_firmware_unload();
+	device->fw_loaded = false;
 fail_load_fw:
 	__venus_power_off(device);
 fail_venus_power_on:
@@ -3400,7 +3087,7 @@ fail_init_res:
 
 static void __unload_fw(struct venus_hfi_device *device)
 {
-	if (!device->resources.fw.cookie)
+	if (!device->fw_loaded)
 		return;
 
 	cancel_delayed_work(&venus_hfi_pm_work);
@@ -3408,10 +3095,10 @@ static void __unload_fw(struct venus_hfi_device *device)
 		flush_workqueue(device->venus_pm_workq);
 
 	__vote_buses(device, NULL, 0);
-	subsystem_put(device->resources.fw.cookie);
+	vidc_firmware_unload();
 	__interface_queues_release(device);
 	__venus_power_off(device);
-	device->resources.fw.cookie = NULL;
+	device->fw_loaded = false;
 	__deinit_resources(device);
 
 	dprintk(VIDC_PROF, "Firmware unloaded successfully\n");
@@ -3419,12 +3106,8 @@ static void __unload_fw(struct venus_hfi_device *device)
 
 static int venus_hfi_get_fw_info(void *dev, struct hal_fw_info *fw_info)
 {
-	int i = 0, j = 0;
 	struct venus_hfi_device *device = dev;
-	u32 smem_block_size = 0;
-	u8 *smem_table_ptr;
-	char version[VENUS_VERSION_LENGTH] = "";
-	const u32 smem_image_index_venus = 14 * 128;
+	const char *version;
 
 	if (!device || !fw_info) {
 		dprintk(VIDC_ERR,
@@ -3435,31 +3118,11 @@ static int venus_hfi_get_fw_info(void *dev, struct hal_fw_info *fw_info)
 
 	mutex_lock(&device->lock);
 
-	smem_table_ptr = smem_get_entry(SMEM_IMAGE_VERSION_TABLE,
-			&smem_block_size, 0, SMEM_ANY_HOST_FLAG);
-	if (smem_table_ptr &&
-			((smem_image_index_venus +
-			  VENUS_VERSION_LENGTH) <= smem_block_size))
-		memcpy(version,
-			smem_table_ptr + smem_image_index_venus,
-			VENUS_VERSION_LENGTH);
+	/* It has other text in front */
+	version = memchr(venus_fw_version, 'V', sizeof(venus_fw_version));
+	strscpy(fw_info->version, version ?: "", sizeof(fw_info->version));
 
-	while (version[i++] != 'V' && i < VENUS_VERSION_LENGTH)
-		;
-
-	if (i == VENUS_VERSION_LENGTH - 1) {
-		dprintk(VIDC_WARN, "Venus version string is not proper\n");
-		fw_info->version[0] = '\0';
-		goto fail_version_string;
-	}
-
-	for (i--; i < VENUS_VERSION_LENGTH && j < VENUS_VERSION_LENGTH - 1; i++)
-		fw_info->version[j++] = version[i];
-	fw_info->version[j] = '\0';
-
-fail_version_string:
 	dprintk(VIDC_DBG, "F/W version retrieved : %s\n", fw_info->version);
-	fw_info->base_addr = device->hal_data->firmware_base;
 	fw_info->register_base = device->res->register_base;
 	fw_info->register_size = device->hal_data->register_size;
 	fw_info->irq = device->hal_data->irq;
@@ -3537,7 +3200,7 @@ static struct venus_hfi_device *__add_device(u32 device_id,
 	}
 
 	hdevice->raw_packet =
-		kzalloc(VIDC_IFACEQ_VAR_HUGE_PKT_SIZE, GFP_TEMPORARY);
+		kzalloc(VIDC_IFACEQ_VAR_HUGE_PKT_SIZE, GFP_KERNEL);
 	if (!hdevice->raw_packet) {
 		dprintk(VIDC_ERR, "failed to allocate raw packet\n");
 		goto err_cleanup;
@@ -3550,6 +3213,7 @@ static struct venus_hfi_device *__add_device(u32 device_id,
 	hdevice->res = res;
 	hdevice->device_id = device_id;
 	hdevice->callback = callback;
+	hdevice->state = VENUS_STATE_DEINIT;
 
 	hdevice->vidc_workq = create_singlethread_workqueue(
 		"msm_vidc_workerq_venus");
@@ -3577,6 +3241,10 @@ static struct venus_hfi_device *__add_device(u32 device_id,
 	return hdevice;
 
 err_cleanup:
+	if (hdevice->hal_data) {
+		free_irq(hdevice->hal_data->irq, hdevice);
+		kfree(hdevice->hal_data);
+	}
 	if (hdevice->vidc_workq)
 		destroy_workqueue(hdevice->vidc_workq);
 	kfree(hdevice->response_pkt);
@@ -3600,29 +3268,34 @@ static struct venus_hfi_device *__get_device(u32 device_id,
 
 void venus_hfi_delete_device(void *device)
 {
-	struct venus_hfi_device *close, *tmp, *dev;
+	struct venus_hfi_device *dev = device;
 
 	if (!device)
 		return;
 
-	dev = (struct venus_hfi_device *) device;
+	/* The firmware stays loaded after the last client is gone */
+	mutex_lock(&dev->lock);
+	if (dev->state != VENUS_STATE_DEINIT)
+		__resume(dev);
+	__set_state(dev, VENUS_STATE_DEINIT);
+	__unload_fw(dev);
+	mutex_unlock(&dev->lock);
 
-	list_for_each_entry_safe(close, tmp, &hal_ctxt.dev_head, list) {
-		if (close->hal_data->irq == dev->hal_data->irq) {
-			hal_ctxt.dev_count--;
-			list_del(&close->list);
-			mutex_destroy(&close->lock);
-			destroy_workqueue(close->vidc_workq);
-			destroy_workqueue(close->venus_pm_workq);
-			free_irq(dev->hal_data->irq, close);
-			iounmap(dev->hal_data->register_base);
-			kfree(close->hal_data);
-			kfree(close->response_pkt);
-			kfree(close->raw_packet);
-			kfree(close);
-			break;
-		}
-	}
+	/* Both work items look the device up in hal_ctxt */
+	cancel_delayed_work_sync(&venus_hfi_pm_work);
+	disable_irq(dev->hal_data->irq);
+	flush_work(&venus_hfi_work);
+	free_irq(dev->hal_data->irq, dev);
+	destroy_workqueue(dev->vidc_workq);
+	destroy_workqueue(dev->venus_pm_workq);
+
+	hal_ctxt.dev_count--;
+	list_del(&dev->list);
+	mutex_destroy(&dev->lock);
+	kfree(dev->hal_data);
+	kfree(dev->response_pkt);
+	kfree(dev->raw_packet);
+	kfree(dev);
 }
 
 static void venus_init_hfi_callbacks(struct hfi_device *hdev)

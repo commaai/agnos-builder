@@ -11,7 +11,6 @@
  */
 
 #include <linux/module.h>
-#include "governor.h"
 #include "fixedpoint.h"
 #include "msm_vidc_internal.h"
 #include "msm_vidc_debug.h"
@@ -21,22 +20,12 @@
 static bool debug;
 module_param(debug, bool, 0644);
 
-enum governor_mode {
-	GOVERNOR_DDR,
-	GOVERNOR_LLCC,
-};
-
-struct governor {
-	enum governor_mode mode;
-	struct devfreq_governor devfreq_gov;
-};
-
 /*
  * Minimum dimensions that the governor is willing to calculate
  * bandwidth for.  This means that anything bandwidth(0, 0) ==
  * bandwidth(BASELINE_DIMENSIONS.width, BASELINE_DIMENSIONS.height)
  */
-const struct {
+static const struct {
 	int height, width;
 } BASELINE_DIMENSIONS = {
 	.width = 1280,
@@ -49,7 +38,7 @@ const struct {
  * scalable since different platforms have different bus widths, but we'll
  * deal with that in the future.
  */
-const unsigned long NOMINAL_BW_MBPS = 6000 /* ideally 320 Mhz */,
+static const unsigned long NOMINAL_BW_MBPS = 6000 /* ideally 320 Mhz */,
 	SVS_BW_MBPS = 2000 /* ideally 100 Mhz */;
 
 /* converts Mbps to bps (the "b" part can be bits or bytes based on context) */
@@ -287,8 +276,7 @@ static void __dump(struct dump dump[], int len)
 	}
 }
 
-static unsigned long __calculate_vpe(struct vidc_bus_vote_data *d,
-		enum governor_mode gm)
+static unsigned long __calculate_vpe(struct vidc_bus_vote_data *d)
 {
 	return 0;
 }
@@ -315,15 +303,13 @@ static int __bpp(enum hal_uncompressed_format f)
 	case HAL_COLOR_FORMAT_P010:
 		return 10;
 	default:
-		dprintk(VIDC_ERR,
-				"What's this?  We don't support this colorformat (%x)",
-				f);
+		/* An encoder has no DPB format, so this is each of its frames */
+		dprintk(VIDC_DBG, "No bpp for colorformat %x\n", f);
 		return INT_MAX;
 	}
 }
 
-static unsigned long __calculate_decoder(struct vidc_bus_vote_data *d,
-		enum governor_mode gm) {
+static unsigned long __calculate_decoder(struct vidc_bus_vote_data *d) {
 	/*
 	 * XXX: Don't fool around with any of the hardcoded numbers unless you
 	 * know /exactly/ what you're doing.  Many of these numbers are
@@ -360,7 +346,6 @@ static unsigned long __calculate_decoder(struct vidc_bus_vote_data *d,
 		fp_t dpb_read, opb_read, total;
 	} llc = {0};
 
-	unsigned long ret = 0;
 	unsigned int integer_part, frac_part;
 
 	width = max(d->input_width, BASELINE_DIMENSIONS.width);
@@ -416,10 +401,6 @@ static unsigned long __calculate_decoder(struct vidc_bus_vote_data *d,
 		__compression_ratio(__lut(width, height, fps), opb_bpp);
 
 	llc_ref_read_l2_cache_enabled = llc_vpss_ds_line_buf_enabled = false;
-	if (d->use_sys_cache) {
-		llc_ref_read_l2_cache_enabled = true;
-		llc_vpss_ds_line_buf_enabled = true;
-	}
 
 	/* Derived parameters setup */
 	lcu_per_frame = DIV_ROUND_UP(width, lcu_size) *
@@ -570,22 +551,10 @@ static unsigned long __calculate_decoder(struct vidc_bus_vote_data *d,
 		__dump(dump, ARRAY_SIZE(dump));
 	}
 
-	switch (gm) {
-	case GOVERNOR_DDR:
-		ret = kbps(fp_round(ddr.total));
-		break;
-	case GOVERNOR_LLCC:
-		ret = kbps(fp_round(llc.total));
-		break;
-	default:
-		dprintk(VIDC_ERR, "%s - Unknown governor\n", __func__);
-	}
-
-	return ret;
+	return kbps(fp_round(ddr.total));
 }
 
-static unsigned long __calculate_encoder(struct vidc_bus_vote_data *d,
-		enum governor_mode gm)
+static unsigned long __calculate_encoder(struct vidc_bus_vote_data *d)
 {
 	/*
 	 * XXX: Don't fool around with any of the hardcoded numbers unless you
@@ -612,7 +581,6 @@ static unsigned long __calculate_encoder(struct vidc_bus_vote_data *d,
 		dpb_write_factor, ref_overlap_bw, llc_ref_y_read,
 		llc_ref_cb_cr_read;
 	fp_t integer_part, frac_part;
-	unsigned long ret = 0;
 
 	/* Output paramaters */
 	struct {
@@ -660,10 +628,6 @@ static unsigned long __calculate_encoder(struct vidc_bus_vote_data *d,
 	bins_to_bit_factor = work_mode_1 ?
 		FP_INT(0) : FP_INT(4);
 
-	if (d->use_sys_cache) {
-		llc_dual_core_ref_read_buf_enabled = true;
-		llc_ref_chroma_cache_enabled = true;
-	}
 
 	/*
 	 * Convert Q16 number into Integer and Fractional part upto 2 places.
@@ -839,25 +803,12 @@ static unsigned long __calculate_encoder(struct vidc_bus_vote_data *d,
 		__dump(dump, ARRAY_SIZE(dump));
 	}
 
-	switch (gm) {
-	case GOVERNOR_DDR:
-		ret = kbps(fp_round(ddr.total));
-		break;
-	case GOVERNOR_LLCC:
-		ret = kbps(fp_round(llc.total));
-		break;
-	default:
-		dprintk(VIDC_ERR, "%s - Unknown governor\n", __func__);
-	}
-
-	return ret;
+	return kbps(fp_round(ddr.total));
 }
 
-static unsigned long __calculate(struct vidc_bus_vote_data *d,
-		enum governor_mode gm)
+static unsigned long __calculate(struct vidc_bus_vote_data *d)
 {
-	unsigned long (*calc[])(struct vidc_bus_vote_data *,
-			enum governor_mode) = {
+	unsigned long (*calc[])(struct vidc_bus_vote_data *) = {
 		[HAL_VIDEO_DOMAIN_VPE] = __calculate_vpe,
 		[HAL_VIDEO_DOMAIN_ENCODER] = __calculate_encoder,
 		[HAL_VIDEO_DOMAIN_DECODER] = __calculate_decoder,
@@ -868,112 +819,23 @@ static unsigned long __calculate(struct vidc_bus_vote_data *d,
 			__func__, d->domain);
 		return 0;
 	}
-	return calc[d->domain](d, gm);
+	return calc[d->domain](d);
 }
 
-
-static int __get_target_freq(struct devfreq *dev, unsigned long *freq)
+/* What the video core needs from memory, for all sessions together, in kBps */
+unsigned long msm_vidc_ddr_kbps(struct msm_vidc_gov_data *vidc_data)
 {
-	unsigned long ab_kbps = 0, c = 0;
-	struct devfreq_dev_status stats = {0};
-	struct msm_vidc_gov_data *vidc_data = NULL;
-	struct governor *gov = NULL;
+	unsigned long ab_kbps = 0;
+	int c;
 
-	if (!dev || !freq)
-		return -EINVAL;
+	if (!vidc_data->data_count)
+		return 0;
 
-	gov = container_of(dev->governor,
-			struct governor, devfreq_gov);
-	dev->profile->get_dev_status(dev->dev.parent, &stats);
-	vidc_data = (struct msm_vidc_gov_data *)stats.private_data;
-
-	if (!vidc_data || !vidc_data->data_count)
-		goto exit;
-
-	for (c = 0; c < vidc_data->data_count; ++c) {
-		if (vidc_data->data->power_mode == VIDC_POWER_TURBO) {
-			ab_kbps = INT_MAX;
-			goto exit;
-		}
-	}
+	if (vidc_data->data->power_mode == VIDC_POWER_TURBO)
+		return INT_MAX;
 
 	for (c = 0; c < vidc_data->data_count; ++c)
-		ab_kbps += __calculate(&vidc_data->data[c], gov->mode);
+		ab_kbps += __calculate(&vidc_data->data[c]);
 
-exit:
-	*freq = clamp(ab_kbps, dev->min_freq, dev->max_freq ?: UINT_MAX);
-	return 0;
+	return ab_kbps;
 }
-
-static int __event_handler(struct devfreq *devfreq, unsigned int event,
-		void *data)
-{
-	int rc = 0;
-
-	if (!devfreq)
-		return -EINVAL;
-
-	switch (event) {
-	case DEVFREQ_GOV_START:
-	case DEVFREQ_GOV_RESUME:
-	case DEVFREQ_GOV_SUSPEND:
-		mutex_lock(&devfreq->lock);
-		rc = update_devfreq(devfreq);
-		mutex_unlock(&devfreq->lock);
-		break;
-	}
-
-	return rc;
-}
-
-static struct governor governors[] = {
-	{
-		.mode = GOVERNOR_DDR,
-		.devfreq_gov = {
-			.name = "msm-vidc-ddr",
-			.get_target_freq = __get_target_freq,
-			.event_handler = __event_handler,
-		},
-	},
-	{
-		.mode = GOVERNOR_LLCC,
-		.devfreq_gov = {
-			.name = "msm-vidc-llcc",
-			.get_target_freq = __get_target_freq,
-			.event_handler = __event_handler,
-		},
-	},
-};
-
-static int __init msm_vidc_bw_gov_init(void)
-{
-	int c = 0, rc = 0;
-
-	for (c = 0; c < ARRAY_SIZE(governors); ++c) {
-		dprintk(VIDC_DBG, "Adding governor %s\n",
-				governors[c].devfreq_gov.name);
-
-		rc = devfreq_add_governor(&governors[c].devfreq_gov);
-		if (rc) {
-			dprintk(VIDC_ERR, "Error adding governor %s: %d\n",
-				governors[c].devfreq_gov.name, rc);
-			break;
-		}
-	}
-
-	return rc;
-}
-module_init(msm_vidc_bw_gov_init);
-
-static void __exit msm_vidc_bw_gov_exit(void)
-{
-	int c = 0;
-
-	for (c = 0; c < ARRAY_SIZE(governors); ++c) {
-		dprintk(VIDC_DBG, "Removing governor %s\n",
-				governors[c].devfreq_gov.name);
-		devfreq_remove_governor(&governors[c].devfreq_gov);
-	}
-}
-module_exit(msm_vidc_bw_gov_exit);
-MODULE_LICENSE("GPL v2");

@@ -19,7 +19,7 @@
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/hash.h>
-#include <media/msm_vidc.h>
+#include "msm_vidc.h"
 #include "msm_vidc_resources.h"
 
 #define CONTAINS(__a, __sz, __t) (\
@@ -982,8 +982,7 @@ struct vidc_frame_data {
 
 struct hal_fw_info {
 	char version[VENUS_VERSION_LENGTH];
-	phys_addr_t base_addr;
-	int register_base;
+	phys_addr_t register_base;
 	int register_size;
 	int irq;
 };
@@ -1413,9 +1412,10 @@ struct vidc_bus_vote_data {
 	unsigned int lcu_size;
 	enum msm_vidc_power_mode power_mode;
 	enum hal_work_mode work_mode;
-	bool use_sys_cache;
 	bool b_frames_enabled;
 };
+
+unsigned long msm_vidc_ddr_kbps(struct msm_vidc_gov_data *vidc_data);
 
 struct vidc_clk_scale_data {
 	enum vidc_vote_data_session session[VIDC_MAX_SESSIONS];

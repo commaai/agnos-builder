@@ -14,69 +14,25 @@
 #ifndef __MSM_VIDC_RESOURCES_H__
 #define __MSM_VIDC_RESOURCES_H__
 
-#include <linux/devfreq.h>
+#include <linux/clk.h>
+#include <linux/interconnect.h>
 #include <linux/platform_device.h>
-#include <media/msm_vidc.h>
-#include <linux/soc/qcom/llcc-qcom.h>
+#include <linux/pm_domain.h>
+#include "msm_vidc.h"
 
-#define MAX_BUFFER_TYPES 32
-
-struct dcvs_table {
-	u32 load;
-	u32 load_low;
-	u32 load_high;
-	u32 supported_codecs;
-};
-
-struct dcvs_limit {
-	u32 min_mbpf;
-	u32 fps;
-};
-
-struct reg_value_pair {
-	u32 reg;
-	u32 value;
-};
-
-struct reg_set {
-	struct reg_value_pair *reg_tbl;
-	int count;
-};
-
-struct addr_range {
-	u32 start;
-	u32 size;
-};
-
-struct addr_set {
-	struct addr_range *addr_tbl;
-	int count;
-};
-
-struct context_bank_info {
-	struct list_head list;
-	const char *name;
-	u32 buffer_type;
-	bool is_secure;
-	struct addr_range addr_range;
-	struct device *dev;
-	struct dma_iommu_mapping *mapping;
-};
-
-struct buffer_usage_table {
-	u32 buffer_type;
-	u32 tz_usage;
-};
-
-struct buffer_usage_set {
-	struct buffer_usage_table *buffer_usage_tbl;
-	u32 count;
-};
+/*
+ * TZ protects everything the video core can reach below this address. The
+ * device tree keeps the driver's own buffers above it.
+ */
+#define VIDC_NON_SECURE_IOVA_START	0x70800000
+#define VIDC_SECURE_NON_PIXEL_START	0x01000000
+#define VIDC_SECURE_NON_PIXEL_SIZE	0x24800000
+#define VIDC_IOVA_END			0xe0000000ULL
 
 struct regulator_info {
-	struct regulator *regulator;
+	struct device *pd;
 	bool has_hw_power_collapse;
-	char *name;
+	const char *name;
 };
 
 struct regulator_set {
@@ -87,10 +43,7 @@ struct regulator_set {
 struct clock_info {
 	const char *name;
 	struct clk *clk;
-	u32 count;
 	bool has_scaling;
-	bool has_mem_retention;
-	bool disable_memcore_only;
 };
 
 struct clock_set {
@@ -99,16 +52,11 @@ struct clock_set {
 };
 
 struct bus_info {
-	char *name;
-	int master;
-	int slave;
-	unsigned int range[2];
-	const char *governor;
-	struct device *dev;
-	struct devfreq_dev_profile devfreq_prof;
-	struct devfreq *devfreq;
-	struct msm_bus_client_handle *client;
+	const char *name;
+	u32 range[2];	/* kBps */
 	bool is_prfm_gov_used;
+	struct icc_path *path;
+	u32 kbps;	/* the current vote */
 };
 
 struct bus_set {
@@ -120,48 +68,13 @@ struct allowed_clock_rates_table {
 	u32 clock_rate;
 };
 
-struct clock_profile_entry {
-	u32 codec_mask;
-	u32 vpp_cycles;
-	u32 vsp_cycles;
-	u32 low_power_cycles;
-};
-
-struct clock_freq_table {
-	struct clock_profile_entry *clk_prof_entries;
-	u32 count;
-};
-
-struct subcache_info {
-	const char *name;
-	bool isactive;
-	bool isset;
-	struct llcc_slice_desc *subcache;
-};
-
-struct subcache_set {
-	struct subcache_info *subcache_tbl;
-	u32 count;
-};
-
 struct msm_vidc_platform_resources {
-	phys_addr_t firmware_base;
 	phys_addr_t register_base;
+	void __iomem *register_virt;
 	uint32_t register_size;
 	uint32_t irq;
-	uint32_t sku_version;
 	struct allowed_clock_rates_table *allowed_clks_tbl;
 	u32 allowed_clks_tbl_size;
-	struct clock_freq_table clock_freq_tbl;
-	struct dcvs_table *dcvs_tbl;
-	uint32_t dcvs_tbl_size;
-	struct dcvs_limit *dcvs_limit;
-	bool sys_cache_present;
-	bool sys_cache_res_set;
-	struct subcache_set subcache_set;
-	struct reg_set reg_set;
-	struct addr_set qdss_addr_set;
-	struct buffer_usage_set buffer_usage_set;
 	uint32_t max_load;
 	uint32_t max_hq_mbs_per_frame;
 	uint32_t max_hq_fps;
@@ -169,33 +82,23 @@ struct msm_vidc_platform_resources {
 	struct regulator_set regulator_set;
 	struct clock_set clock_set;
 	struct bus_set bus_set;
-	bool use_non_secure_pil;
+	struct dev_pm_domain_list *pd_list;
+	struct dev_pm_domain_list *cx_list;
 	bool sw_power_collapsible;
 	bool sys_idle_indicator;
-	bool slave_side_cp;
-	struct list_head context_banks;
 	bool thermal_mitigable;
 	const char *fw_name;
-	const char *hfi_version;
 	bool never_unload_fw;
 	bool debug_timeout;
-	uint32_t pm_qos_latency_us;
 	uint32_t max_inst_count;
-	uint32_t max_secure_inst_count;
 	int msm_vidc_hw_rsp_timeout;
 	int msm_vidc_firmware_unload_delay;
 	uint32_t msm_vidc_pwr_collapse_delay;
-	bool non_fatal_pagefaults;
-	bool cache_pagetables;
+	uint32_t pm_qos_latency_us;
 	struct msm_vidc_codec_data *codec_data;
 	int codec_data_count;
 	struct msm_vidc_csc_coeff *csc_coeff_data;
 };
-
-static inline bool is_iommu_present(struct msm_vidc_platform_resources *res)
-{
-	return !list_empty(&res->context_banks);
-}
 
 #endif
 

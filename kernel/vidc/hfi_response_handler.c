@@ -16,7 +16,6 @@
 #include <linux/list.h>
 #include <linux/interrupt.h>
 #include <linux/hash.h>
-#include <soc/qcom/smem.h>
 #include "vidc_hfi_helper.h"
 #include "vidc_hfi_io.h"
 #include "msm_vidc_debug.h"
@@ -492,7 +491,7 @@ static int hfi_process_sys_rel_resource_done(u32 device_id,
 	return 0;
 }
 
-enum hal_capability get_hal_cap_type(u32 capability_type)
+static enum hal_capability get_hal_cap_type(u32 capability_type)
 {
 	enum hal_capability hal_cap = 0;
 
@@ -1673,13 +1672,9 @@ static int hfi_process_session_rel_buf_done(u32 device_id,
 	cmd_done.size = sizeof(struct msm_vidc_cb_cmd_done);
 	cmd_done.session_id = (void *)(uintptr_t)pkt->session_id;
 	cmd_done.status = hfi_map_err_status(pkt->error_type);
-	if (pkt->rg_buffer_info) {
-		cmd_done.data.buffer_info =
-			*(struct hal_buffer_info *)pkt->rg_buffer_info;
-		cmd_done.size = sizeof(struct hal_buffer_info);
-	} else {
-		dprintk(VIDC_ERR, "invalid payload in rel_buff_done\n");
-	}
+	cmd_done.data.buffer_info =
+		*(struct hal_buffer_info *)pkt->rg_buffer_info;
+	cmd_done.size = sizeof(struct hal_buffer_info);
 
 	info->response_type = HAL_SESSION_RELEASE_BUFFER_DONE;
 	info->response.cmd = cmd_done;
@@ -1738,15 +1733,15 @@ static int hfi_process_session_abort_done(u32 device_id,
 	return 0;
 }
 
+/* For debugfs. There is only one video core */
+char venus_fw_version[VENUS_VERSION_LENGTH];
+
 static void hfi_process_sys_get_prop_image_version(
 		struct hfi_msg_sys_property_info_packet *pkt)
 {
 	int i = 0;
-	u32 smem_block_size = 0;
-	u8 *smem_table_ptr;
 	char version[256];
 	const u32 version_string_size = 128;
-	const u32 smem_image_index_venus = 14 * 128;
 	u8 *str_image_version;
 	int req_bytes;
 
@@ -1774,12 +1769,7 @@ static void hfi_process_sys_get_prop_image_version(
 	version[i] = '\0';
 	dprintk(VIDC_DBG, "F/W version: %s\n", version);
 
-	smem_table_ptr = smem_get_entry(SMEM_IMAGE_VERSION_TABLE,
-			&smem_block_size, 0, SMEM_ANY_HOST_FLAG);
-	if ((smem_image_index_venus + version_string_size) <= smem_block_size &&
-			smem_table_ptr)
-		memcpy(smem_table_ptr + smem_image_index_venus,
-				str_image_version, version_string_size);
+	strscpy(venus_fw_version, version, sizeof(venus_fw_version));
 }
 
 static int hfi_process_sys_property_info(u32 device_id,

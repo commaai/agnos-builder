@@ -16,7 +16,6 @@
 #include <linux/debugfs.h>
 #include <linux/delay.h>
 #include "msm_vidc_internal.h"
-#include "trace/events/msm_vidc.h"
 
 #ifndef VIDC_DBG_LABEL
 #define VIDC_DBG_LABEL "msm_vidc"
@@ -40,11 +39,6 @@ enum vidc_msg_prio {
 	VIDC_FW   = 0x1000,
 };
 
-enum vidc_msg_out {
-	VIDC_OUT_PRINTK = 0,
-	VIDC_OUT_FTRACE,
-};
-
 enum msm_vidc_debugfs_event {
 	MSM_VIDC_DEBUGFS_EVENT_ETB,
 	MSM_VIDC_DEBUGFS_EVENT_EBD,
@@ -52,16 +46,14 @@ enum msm_vidc_debugfs_event {
 	MSM_VIDC_DEBUGFS_EVENT_FBD,
 };
 
-extern int msm_vidc_debug;
-extern int msm_vidc_debug_out;
-extern int msm_vidc_fw_debug;
-extern int msm_vidc_fw_debug_mode;
-extern int msm_vidc_fw_low_power_mode;
+extern u32 msm_vidc_debug;
+extern u32 msm_vidc_fw_debug;
+extern u32 msm_vidc_fw_debug_mode;
+extern u32 msm_vidc_fw_low_power_mode;
 extern bool msm_vidc_fw_coverage;
 extern bool msm_vidc_sys_idle_indicator;
 extern bool msm_vidc_thermal_mitigation_disabled;
 extern bool msm_vidc_clock_scaling;
-extern bool msm_vidc_syscache_disable;
 
 #define VIDC_MSG_PRIO2STRING(__level) ({ \
 	char *__str; \
@@ -99,21 +91,15 @@ extern bool msm_vidc_syscache_disable;
 #define dprintk(__level, __fmt, arg...)	\
 	do { \
 		if (msm_vidc_debug & __level) { \
-			if (msm_vidc_debug_out == VIDC_OUT_PRINTK) { \
-				pr_info(VIDC_DBG_TAG __fmt, \
-						VIDC_MSG_PRIO2STRING(__level), \
-						## arg); \
-			} else if (msm_vidc_debug_out == VIDC_OUT_FTRACE) { \
-				trace_printk(KERN_DEBUG VIDC_DBG_TAG __fmt, \
-						VIDC_MSG_PRIO2STRING(__level), \
-						## arg); \
-			} \
+			pr_info(VIDC_DBG_TAG __fmt, \
+					VIDC_MSG_PRIO2STRING(__level), \
+					## arg); \
 		} \
 	} while (0)
 
 #define MSM_VIDC_ERROR(value)					\
 	do {							\
-		BUG_ON(value);					\
+		WARN_ON_ONCE(value);				\
 	} while (0)
 
 
@@ -129,28 +115,20 @@ void msm_vidc_debugfs_update(struct msm_vidc_inst *inst,
 static inline void tic(struct msm_vidc_inst *i, enum profiling_points p,
 				 char *b)
 {
-	struct timeval __ddl_tv;
-
 	if (!i->debug.pdata[p].name[0])
 		memcpy(i->debug.pdata[p].name, b, 64);
 	if ((msm_vidc_debug & VIDC_PROF) &&
 		i->debug.pdata[p].sampling) {
-		do_gettimeofday(&__ddl_tv);
-		i->debug.pdata[p].start =
-			(__ddl_tv.tv_sec * 1000) + (__ddl_tv.tv_usec / 1000);
-			i->debug.pdata[p].sampling = false;
+		i->debug.pdata[p].start = ktime_to_ms(ktime_get());
+		i->debug.pdata[p].sampling = false;
 	}
 }
 
 static inline void toc(struct msm_vidc_inst *i, enum profiling_points p)
 {
-	struct timeval __ddl_tv;
-
 	if ((msm_vidc_debug & VIDC_PROF) &&
 		!i->debug.pdata[p].sampling) {
-		do_gettimeofday(&__ddl_tv);
-		i->debug.pdata[p].stop = (__ddl_tv.tv_sec * 1000)
-			+ (__ddl_tv.tv_usec / 1000);
+		i->debug.pdata[p].stop = ktime_to_ms(ktime_get());
 		i->debug.pdata[p].cumulative += i->debug.pdata[p].stop -
 			i->debug.pdata[p].start;
 		i->debug.pdata[p].sampling = true;

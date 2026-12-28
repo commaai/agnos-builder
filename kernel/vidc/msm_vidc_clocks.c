@@ -168,7 +168,7 @@ static int fill_dynamic_stats(struct msm_vidc_inst *inst,
 	return 0;
 }
 
-int msm_comm_vote_bus(struct msm_vidc_core *core)
+static int msm_comm_vote_bus(struct msm_vidc_core *core)
 {
 	int rc = 0, vote_data_count = 0, i = 0;
 	struct hfi_device *hdev;
@@ -283,15 +283,13 @@ int msm_comm_vote_bus(struct msm_vidc_core *core)
 		vote_data[i].work_mode = inst->clk_data.work_mode;
 		fill_dynamic_stats(inst, &vote_data[i]);
 
-		if (core->resources.sys_cache_res_set)
-			vote_data[i].use_sys_cache = true;
-
 		i++;
 	}
-	mutex_unlock(&core->lock);
+	/* All sessions share vote_data, so keep the others off until it's used */
 	if (vote_data_count)
 		rc = call_hfi_op(hdev, vote_bus, hdev->hfi_device_data,
 			vote_data, vote_data_count);
+	mutex_unlock(&core->lock);
 
 	return rc;
 }
@@ -320,8 +318,8 @@ static inline int get_bufs_outside_fw(struct msm_vidc_inst *inst)
 			struct vb2_v4l2_buffer *vbuf = NULL;
 
 			q = &inst->bufq[CAPTURE_PORT].vb2_bufq;
-			for (i = 0; i < q->num_buffers; i++) {
-				vb = q->bufs[i];
+			for (i = 0; i < vb2_get_num_buffers(q); i++) {
+				vb = vb2_get_buffer(q, i);
 				if (!vb)
 					continue;
 				vbuf = to_vb2_v4l2_buffer(vb);
@@ -333,8 +331,8 @@ static inline int get_bufs_outside_fw(struct msm_vidc_inst *inst)
 			}
 		} else {
 			q = &inst->bufq[OUTPUT_PORT].vb2_bufq;
-			for (i = 0; i < q->num_buffers; i++) {
-				vb = q->bufs[i];
+			for (i = 0; i < vb2_get_num_buffers(q); i++) {
+				vb = vb2_get_buffer(q, i);
 				if (vb && vb->state != VB2_BUF_STATE_ACTIVE)
 					fw_out_qsize++;
 			}
@@ -801,7 +799,7 @@ int msm_vidc_validate_operating_rate(struct msm_vidc_inst *inst,
 	return rc;
 }
 
-int msm_comm_scale_clocks(struct msm_vidc_inst *inst)
+static int msm_comm_scale_clocks(struct msm_vidc_inst *inst)
 {
 	struct msm_vidc_buffer *temp, *next;
 	unsigned long freq = 0;
@@ -933,7 +931,8 @@ int msm_comm_init_clocks_and_bus_data(struct msm_vidc_inst *inst)
 		}
 	}
 
-	if (!inst->clk_data.entry) {
+	/* The entry of the last codec stays, others read it at any time */
+	if (j == count) {
 		dprintk(VIDC_ERR, "%s No match found\n", __func__);
 		rc = -EINVAL;
 	}
@@ -1202,6 +1201,8 @@ static u32 get_core_load(struct msm_vidc_core *core,
 
 int msm_vidc_decide_core_and_power_mode(struct msm_vidc_inst *inst)
 {
+	/* From reading the loads to adding this session's to one of them */
+	static DEFINE_MUTEX(decision_lock);
 	int rc = 0, hier_mode = 0;
 	struct hfi_device *hdev;
 	struct msm_vidc_core *core;
@@ -1223,6 +1224,7 @@ int msm_vidc_decide_core_and_power_mode(struct msm_vidc_inst *inst)
 	core = inst->core;
 	hdev = core->device;
 	max_freq = msm_vidc_max_freq(inst->core);
+	mutex_lock(&decision_lock);
 	inst->clk_data.core_id = 0;
 
 	core0_load = get_core_load(core, VIDC_CORE_ID_1, false, true);
@@ -1321,6 +1323,7 @@ int msm_vidc_decide_core_and_power_mode(struct msm_vidc_inst *inst)
 				inst->clk_data.core_id);
 		msm_vidc_move_core_to_power_save_mode(core, min_lp_core_id);
 	} else {
+		mutex_unlock(&decision_lock);
 		rc = -EINVAL;
 		dprintk(VIDC_ERR,
 			"Sorry ... Core Can't support this load\n");
@@ -1328,6 +1331,7 @@ int msm_vidc_decide_core_and_power_mode(struct msm_vidc_inst *inst)
 	}
 
 decision_done:
+	mutex_unlock(&decision_lock);
 	core_info.video_core_enable_mask = inst->clk_data.core_id;
 	dprintk(VIDC_DBG,
 		"Core Enable Mask %d\n", core_info.video_core_enable_mask);

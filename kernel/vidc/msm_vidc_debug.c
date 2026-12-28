@@ -11,25 +11,22 @@
  *
  */
 
-#define CREATE_TRACE_POINTS
 #define MAX_SSR_STRING_LEN 10
 #include "msm_vidc_debug.h"
 #include "vidc_hfi_api.h"
 
-int msm_vidc_debug = VIDC_ERR | VIDC_WARN;
-EXPORT_SYMBOL(msm_vidc_debug);
+u32 msm_vidc_debug = VIDC_ERR | VIDC_WARN;
 
-int msm_vidc_debug_out = VIDC_OUT_PRINTK;
-EXPORT_SYMBOL(msm_vidc_debug_out);
-
-int msm_vidc_fw_debug = 0x18;
-int msm_vidc_fw_debug_mode = 1;
-int msm_vidc_fw_low_power_mode = 1;
+/* These two did something on the downstream kernel, and are kept for scripts */
+static u32 msm_vidc_debug_out;
+static bool msm_vidc_syscache_disable;
+u32 msm_vidc_fw_debug = 0x18;
+u32 msm_vidc_fw_debug_mode = 1;
+u32 msm_vidc_fw_low_power_mode = 1;
 bool msm_vidc_fw_coverage = !true;
 bool msm_vidc_sys_idle_indicator = !true;
 bool msm_vidc_thermal_mitigation_disabled = !true;
 bool msm_vidc_clock_scaling = true;
-bool msm_vidc_syscache_disable = !true;
 
 #define MAX_DBG_BUF_SIZE 4096
 
@@ -95,11 +92,9 @@ static ssize_t core_info_read(struct file *file, char __user *buf,
 	}
 
 	cur += write_str(cur, end - cur,
-		"FW version : %s\n", &fw_info.version);
+		"FW version : %s\n", fw_info.version);
 	cur += write_str(cur, end - cur,
-		"base addr: 0x%x\n", fw_info.base_addr);
-	cur += write_str(cur, end - cur,
-		"register_base: 0x%x\n", fw_info.register_base);
+		"register_base: %pa\n", &fw_info.register_base);
 	cur += write_str(cur, end - cur,
 		"register_size: %u\n", fw_info.register_size);
 	cur += write_str(cur, end - cur, "irq: %u\n", fw_info.irq);
@@ -170,84 +165,37 @@ static const struct file_operations ssr_fops = {
 
 struct dentry *msm_vidc_debugfs_init_drv(void)
 {
-	bool ok = false;
-	struct dentry *dir = NULL;
+	struct dentry *dir = debugfs_create_dir("msm_vidc", NULL);
 
-	dir = debugfs_create_dir("msm_vidc", NULL);
-	if (IS_ERR_OR_NULL(dir)) {
-		dir = NULL;
-		goto failed_create_dir;
-	}
-
-#define __debugfs_create(__type, __name, __value) ({                          \
-	struct dentry *f = debugfs_create_##__type(__name, 0644,	\
-		dir, __value);                                                \
-	if (IS_ERR_OR_NULL(f)) {                                              \
-		dprintk(VIDC_ERR, "Failed creating debugfs file '%pd/%s'\n",  \
-			dir, __name);                                         \
-		f = NULL;                                                     \
-	}                                                                     \
-	f;                                                                    \
-})
-
-	ok =
-	__debugfs_create(x32, "debug_level", &msm_vidc_debug) &&
-	__debugfs_create(x32, "fw_level", &msm_vidc_fw_debug) &&
-	__debugfs_create(u32, "fw_debug_mode", &msm_vidc_fw_debug_mode) &&
-	__debugfs_create(bool, "fw_coverage", &msm_vidc_fw_coverage) &&
-	__debugfs_create(u32, "fw_low_power_mode",
-			&msm_vidc_fw_low_power_mode) &&
-	__debugfs_create(u32, "debug_output", &msm_vidc_debug_out) &&
-	__debugfs_create(bool, "sys_idle_indicator",
-			&msm_vidc_sys_idle_indicator) &&
-	__debugfs_create(bool, "disable_thermal_mitigation",
-			&msm_vidc_thermal_mitigation_disabled) &&
-	__debugfs_create(bool, "clock_scaling",
-			&msm_vidc_clock_scaling) &&
-	__debugfs_create(bool, "disable_video_syscache",
+	debugfs_create_x32("debug_level", 0644, dir, &msm_vidc_debug);
+	debugfs_create_x32("fw_level", 0644, dir, &msm_vidc_fw_debug);
+	debugfs_create_u32("fw_debug_mode", 0644, dir, &msm_vidc_fw_debug_mode);
+	debugfs_create_bool("fw_coverage", 0644, dir, &msm_vidc_fw_coverage);
+	debugfs_create_u32("fw_low_power_mode", 0644, dir,
+			&msm_vidc_fw_low_power_mode);
+	debugfs_create_u32("debug_output", 0644, dir, &msm_vidc_debug_out);
+	debugfs_create_bool("sys_idle_indicator", 0644, dir,
+			&msm_vidc_sys_idle_indicator);
+	debugfs_create_bool("disable_thermal_mitigation", 0644, dir,
+			&msm_vidc_thermal_mitigation_disabled);
+	debugfs_create_bool("clock_scaling", 0644, dir,
+			&msm_vidc_clock_scaling);
+	debugfs_create_bool("disable_video_syscache", 0644, dir,
 			&msm_vidc_syscache_disable);
 
-#undef __debugfs_create
-
-	if (!ok)
-		goto failed_create_dir;
-
 	return dir;
-
-failed_create_dir:
-	if (dir)
-		debugfs_remove_recursive(vidc_driver->debugfs_root);
-
-	return NULL;
 }
 
 struct dentry *msm_vidc_debugfs_init_core(struct msm_vidc_core *core,
 		struct dentry *parent)
 {
-	struct dentry *dir = NULL;
+	struct dentry *dir;
 	char debugfs_name[MAX_DEBUGFS_NAME];
-
-	if (!core) {
-		dprintk(VIDC_ERR, "Invalid params, core: %pK\n", core);
-		goto failed_create_dir;
-	}
 
 	snprintf(debugfs_name, MAX_DEBUGFS_NAME, "core%d", core->id);
 	dir = debugfs_create_dir(debugfs_name, parent);
-	if (!dir) {
-		dprintk(VIDC_ERR, "Failed to create debugfs for msm_vidc\n");
-		goto failed_create_dir;
-	}
-	if (!debugfs_create_file("info", 0444, dir, core, &core_info_fops)) {
-		dprintk(VIDC_ERR, "debugfs_create_file: fail\n");
-		goto failed_create_dir;
-	}
-	if (!debugfs_create_file("trigger_ssr", 0200,
-			dir, core, &ssr_fops)) {
-		dprintk(VIDC_ERR, "debugfs_create_file: fail\n");
-		goto failed_create_dir;
-	}
-failed_create_dir:
+	debugfs_create_file("info", 0444, dir, core, &core_info_fops);
+	debugfs_create_file("trigger_ssr", 0200, dir, core, &ssr_fops);
 	return dir;
 }
 
@@ -378,7 +326,7 @@ static ssize_t inst_info_read(struct file *file, char __user *buf,
 		}
 
 		cur += write_str(cur, end - cur, "count: %u\n",
-				inst->bufq[i].vb2_bufq.num_buffers);
+				vb2_get_num_buffers(&inst->bufq[i].vb2_bufq));
 
 		for (j = 0; j < inst->bufq[i].num_planes; j++)
 			cur += write_str(cur, end - cur,
@@ -425,7 +373,7 @@ static const struct file_operations inst_info_fops = {
 struct dentry *msm_vidc_debugfs_init_inst(struct msm_vidc_inst *inst,
 		struct dentry *parent)
 {
-	struct dentry *dir = NULL, *info = NULL;
+	struct dentry *dir = NULL;
 	char debugfs_name[MAX_DEBUGFS_NAME];
 	struct core_inst_pair *idata = NULL;
 
@@ -445,46 +393,23 @@ struct dentry *msm_vidc_debugfs_init_inst(struct msm_vidc_inst *inst,
 	idata->inst = inst;
 
 	dir = debugfs_create_dir(debugfs_name, parent);
-	if (!dir) {
-		dprintk(VIDC_ERR, "Failed to create debugfs for msm_vidc\n");
-		goto failed_create_dir;
-	}
-
-	info = debugfs_create_file("info", 0444, dir,
-			idata, &inst_info_fops);
-	if (!info) {
-		dprintk(VIDC_ERR, "debugfs_create_file: fail\n");
-		goto failed_create_file;
-	}
-
-	dir->d_inode->i_private = info->d_inode->i_private;
+	debugfs_create_file("info", 0444, dir, idata, &inst_info_fops);
+	inst->debugfs_data = idata;
 	inst->debug.pdata[FRAME_PROCESSING].sampling = true;
-	return dir;
-
-failed_create_file:
-	debugfs_remove_recursive(dir);
-	dir = NULL;
-failed_create_dir:
-	kfree(idata);
 exit:
 	return dir;
 }
 
 void msm_vidc_debugfs_deinit_inst(struct msm_vidc_inst *inst)
 {
-	struct dentry *dentry = NULL;
-
-	if (!inst || !inst->debugfs_root)
+	if (!inst)
 		return;
 
-	dentry = inst->debugfs_root;
-	if (dentry->d_inode) {
-		dprintk(VIDC_INFO, "Destroy %pK\n", dentry->d_inode->i_private);
-		kfree(dentry->d_inode->i_private);
-		dentry->d_inode->i_private = NULL;
-	}
-	debugfs_remove_recursive(dentry);
+	/* Waits for readers, so the data goes last */
+	debugfs_remove_recursive(inst->debugfs_root);
 	inst->debugfs_root = NULL;
+	kfree(inst->debugfs_data);
+	inst->debugfs_data = NULL;
 }
 
 void msm_vidc_debugfs_update(struct msm_vidc_inst *inst,

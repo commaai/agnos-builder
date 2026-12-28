@@ -235,7 +235,7 @@ static void create_pkt_enable(void *pkt, u32 type, bool enable)
 	hfi_enable->enable = enable;
 }
 
-int create_pkt_cmd_sys_init(struct hfi_cmd_sys_init_packet *pkt,
+static int create_pkt_cmd_sys_init(struct hfi_cmd_sys_init_packet *pkt,
 			   u32 arch_type)
 {
 	int rc = 0;
@@ -249,7 +249,7 @@ int create_pkt_cmd_sys_init(struct hfi_cmd_sys_init_packet *pkt,
 	return rc;
 }
 
-int create_pkt_cmd_sys_pc_prep(struct hfi_cmd_sys_pc_prep_packet *pkt)
+static int create_pkt_cmd_sys_pc_prep(struct hfi_cmd_sys_pc_prep_packet *pkt)
 {
 	int rc = 0;
 
@@ -261,7 +261,7 @@ int create_pkt_cmd_sys_pc_prep(struct hfi_cmd_sys_pc_prep_packet *pkt)
 	return rc;
 }
 
-int create_pkt_cmd_sys_idle_indicator(
+static int create_pkt_cmd_sys_idle_indicator(
 	struct hfi_cmd_sys_set_property_packet *pkt,
 	u32 enable)
 {
@@ -280,7 +280,7 @@ int create_pkt_cmd_sys_idle_indicator(
 	return 0;
 }
 
-int create_pkt_cmd_sys_debug_config(
+static int create_pkt_cmd_sys_debug_config(
 	struct hfi_cmd_sys_set_property_packet *pkt,
 	u32 mode)
 {
@@ -303,7 +303,7 @@ int create_pkt_cmd_sys_debug_config(
 	return 0;
 }
 
-int create_pkt_cmd_sys_coverage_config(
+static int create_pkt_cmd_sys_coverage_config(
 	struct hfi_cmd_sys_set_property_packet *pkt,
 	u32 mode)
 {
@@ -323,7 +323,7 @@ int create_pkt_cmd_sys_coverage_config(
 	return 0;
 }
 
-int create_pkt_cmd_sys_set_resource(
+static int create_pkt_cmd_sys_set_resource(
 		struct hfi_cmd_sys_set_resource_packet *pkt,
 		struct vidc_resource_hdr *res_hdr,
 		void *res_value)
@@ -381,7 +381,7 @@ int create_pkt_cmd_sys_set_resource(
 	return rc;
 }
 
-int create_pkt_cmd_sys_release_resource(
+static int create_pkt_cmd_sys_release_resource(
 		struct hfi_cmd_sys_release_resource_packet *pkt,
 		struct vidc_resource_hdr *res_hdr)
 {
@@ -415,7 +415,7 @@ int create_pkt_cmd_sys_release_resource(
 	return rc;
 }
 
-int create_pkt_cmd_sys_ping(struct hfi_cmd_sys_ping_packet *pkt)
+static int create_pkt_cmd_sys_ping(struct hfi_cmd_sys_ping_packet *pkt)
 {
 	int rc = 0;
 
@@ -449,7 +449,7 @@ inline int create_pkt_cmd_sys_session_init(
 	return rc;
 }
 
-int create_pkt_cmd_session_cmd(struct vidc_hal_session_cmd_pkt *pkt,
+static int create_pkt_cmd_session_cmd(struct vidc_hal_session_cmd_pkt *pkt,
 			int pkt_type, struct hal_session *session)
 {
 	int rc = 0;
@@ -464,7 +464,7 @@ int create_pkt_cmd_session_cmd(struct vidc_hal_session_cmd_pkt *pkt,
 	return rc;
 }
 
-int create_pkt_cmd_sys_power_control(
+static int create_pkt_cmd_sys_power_control(
 	struct hfi_cmd_sys_set_property_packet *pkt, u32 enable)
 {
 	struct hfi_enable *hfi;
@@ -689,7 +689,7 @@ static u32 get_hfi_work_mode(enum hal_work_mode work_mode)
 	return hfi_work_mode;
 }
 
-int create_pkt_cmd_session_set_buffers(
+static int create_pkt_cmd_session_set_buffers(
 		struct hfi_cmd_session_set_buffers_packet *pkt,
 		struct hal_session *session,
 		struct vidc_buffer_addr_info *buffer_info)
@@ -739,7 +739,7 @@ int create_pkt_cmd_session_set_buffers(
 	return rc;
 }
 
-int create_pkt_cmd_session_release_buffers(
+static int create_pkt_cmd_session_release_buffers(
 		struct hfi_cmd_session_release_buffer_packet *pkt,
 		struct hal_session *session,
 		struct vidc_buffer_addr_info *buffer_info)
@@ -785,7 +785,7 @@ int create_pkt_cmd_session_release_buffers(
 	return rc;
 }
 
-int create_pkt_cmd_session_etb_decoder(
+static int create_pkt_cmd_session_etb_decoder(
 	struct hfi_cmd_session_empty_buffer_compressed_packet *pkt,
 	struct hal_session *session, struct vidc_frame_data *input_frame)
 {
@@ -815,7 +815,7 @@ int create_pkt_cmd_session_etb_decoder(
 	return rc;
 }
 
-int create_pkt_cmd_session_etb_encoder(
+static int create_pkt_cmd_session_etb_encoder(
 	struct hfi_cmd_session_empty_buffer_uncompressed_plane0_packet *pkt,
 	struct hal_session *session, struct vidc_frame_data *input_frame)
 {
@@ -847,7 +847,7 @@ int create_pkt_cmd_session_etb_encoder(
 	return rc;
 }
 
-int create_pkt_cmd_session_ftb(struct hfi_cmd_session_fill_buffer_packet *pkt,
+static int create_pkt_cmd_session_ftb(struct hfi_cmd_session_fill_buffer_packet *pkt,
 		struct hal_session *session,
 		struct vidc_frame_data *output_frame)
 {
@@ -880,7 +880,7 @@ int create_pkt_cmd_session_ftb(struct hfi_cmd_session_fill_buffer_packet *pkt,
 	return rc;
 }
 
-int create_pkt_cmd_session_get_buf_req(
+static int create_pkt_cmd_session_get_buf_req(
 		struct hfi_cmd_session_get_property_packet *pkt,
 		struct hal_session *session)
 {
@@ -898,7 +898,7 @@ int create_pkt_cmd_session_get_buf_req(
 	return rc;
 }
 
-int create_pkt_cmd_session_flush(struct hfi_cmd_session_flush_packet *pkt,
+static int create_pkt_cmd_session_flush(struct hfi_cmd_session_flush_packet *pkt,
 			struct hal_session *session, enum hal_flush flush_mode)
 {
 	int rc = 0;
@@ -926,7 +926,7 @@ int create_pkt_cmd_session_flush(struct hfi_cmd_session_flush_packet *pkt,
 	return rc;
 }
 
-int create_pkt_cmd_session_get_property(
+static int create_pkt_cmd_session_get_property(
 		struct hfi_cmd_session_get_property_packet *pkt,
 		struct hal_session *session, enum hal_property ptype)
 {
@@ -936,7 +936,7 @@ int create_pkt_cmd_session_get_property(
 	return -EINVAL;
 }
 
-int create_pkt_cmd_session_set_property(
+static int create_pkt_cmd_session_set_property(
 		struct hfi_cmd_session_set_property_packet *pkt,
 		struct hal_session *session,
 		enum hal_property ptype, void *pdata)
@@ -1990,7 +1990,7 @@ static int get_hfi_ssr_type(enum hal_ssr_trigger_type type)
 	return rc;
 }
 
-int create_pkt_ssr_cmd(enum hal_ssr_trigger_type type,
+static int create_pkt_ssr_cmd(enum hal_ssr_trigger_type type,
 		struct hfi_cmd_sys_test_ssr_packet *pkt)
 {
 	if (!pkt) {
@@ -2003,7 +2003,7 @@ int create_pkt_ssr_cmd(enum hal_ssr_trigger_type type,
 	return 0;
 }
 
-int create_pkt_cmd_sys_image_version(
+static int create_pkt_cmd_sys_image_version(
 		struct hfi_cmd_sys_get_property_packet *pkt)
 {
 	if (!pkt) {
@@ -2014,22 +2014,6 @@ int create_pkt_cmd_sys_image_version(
 	pkt->packet_type = HFI_CMD_SYS_GET_PROPERTY;
 	pkt->num_properties = 1;
 	pkt->rg_property_data[0] = HFI_PROPERTY_SYS_IMAGE_VERSION;
-	return 0;
-}
-
-int create_pkt_cmd_session_sync_process(
-		struct hfi_cmd_session_sync_process_packet *pkt,
-		struct hal_session *session)
-{
-	if (!pkt || !session)
-		return -EINVAL;
-
-	*pkt = (struct hfi_cmd_session_sync_process_packet) {0};
-	pkt->size = sizeof(*pkt);
-	pkt->packet_type = HFI_CMD_SESSION_SYNC;
-	pkt->session_id = hash32_ptr(session);
-	pkt->sync_id = 0;
-
 	return 0;
 }
 

@@ -21,8 +21,6 @@
 #include <linux/completion.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
-#include <linux/msm-bus.h>
-#include <linux/msm-bus-board.h>
 #include <linux/kref.h>
 #include <media/v4l2-dev.h>
 #include <media/v4l2-device.h>
@@ -31,12 +29,12 @@
 #include <media/v4l2-ctrls.h>
 #include <media/videobuf2-core.h>
 #include <media/videobuf2-v4l2.h>
-#include <media/msm_vidc.h>
 #include <media/msm_media_info.h>
+#include "msm_vidc.h"
 #include "vidc_hfi_api.h"
 
 #define MSM_VIDC_DRV_NAME "msm_vidc_driver"
-#define MSM_VIDC_VERSION KERNEL_VERSION(0, 0, 1)
+#define MSM_VIDC_VERSION 1
 #define MAX_DEBUGFS_NAME 50
 #define DEFAULT_TIMEOUT 3
 #define DEFAULT_HEIGHT 1088
@@ -122,11 +120,11 @@ struct msm_vidc_list {
 	struct mutex lock;
 };
 
-static inline void INIT_MSM_VIDC_LIST(struct msm_vidc_list *mlist)
-{
-	mutex_init(&mlist->lock);
-	INIT_LIST_HEAD(&mlist->list);
-}
+/* A macro, so that lockdep can tell the locks apart: some of them nest */
+#define INIT_MSM_VIDC_LIST(mlist) do {			\
+	mutex_init(&(mlist)->lock);			\
+	INIT_LIST_HEAD(&(mlist)->list);			\
+} while (0)
 
 static inline void DEINIT_MSM_VIDC_LIST(struct msm_vidc_list *mlist)
 {
@@ -171,6 +169,7 @@ struct recon_buf {
 struct eos_buf {
 	struct list_head list;
 	struct msm_smem smem;
+	bool sent;
 };
 
 struct internal_buf {
@@ -193,11 +192,6 @@ struct msm_vidc_buf_data {
 	u32 mark_target;
 };
 
-struct msm_vidc_common_data {
-	char key[128];
-	int value;
-};
-
 struct msm_vidc_codec_data {
 	u32 fourcc;
 	enum session_type session_type;
@@ -207,8 +201,6 @@ struct msm_vidc_codec_data {
 };
 
 struct msm_vidc_platform_data {
-	struct msm_vidc_common_data *common_data;
-	unsigned int common_data_length;
 	struct msm_vidc_codec_data *codec_data;
 	unsigned int codec_data_length;
 	struct msm_vidc_csc_coeff csc_data;
@@ -234,6 +226,7 @@ struct msm_vidc_drv {
 struct msm_video_device {
 	int type;
 	struct video_device vdev;
+	struct completion released;
 };
 
 struct session_crop {
@@ -357,6 +350,7 @@ struct msm_vidc_inst {
 	struct msm_vidc_core *core;
 	enum session_type session_type;
 	void *session;
+	struct list_head old_sessions;
 	struct session_prop prop;
 	enum instance_state state;
 	struct msm_vidc_format fmts[MAX_PORT_NUM];
@@ -384,6 +378,7 @@ struct msm_vidc_inst {
 	u32 reconfig_width;
 	u32 reconfig_height;
 	struct dentry *debugfs_root;
+	void *debugfs_data;
 	void *priv;
 	struct msm_vidc_debug debug;
 	struct buf_count count;
@@ -449,24 +444,20 @@ struct msm_vidc_buffer {
 };
 
 void msm_comm_handle_thermal_event(void);
-void *msm_smem_new_client(enum smem_type mtype,
-		void *platform_resources, enum session_type stype);
-void msm_smem_set_tme_encode_mode(struct smem_client *client, bool enable);
-int msm_smem_alloc(struct smem_client *client,
-		size_t size, u32 align, u32 flags, enum hal_buffer buffer_type,
-		int map_kernel, struct msm_smem *smem);
-int msm_smem_free(void *clt, struct msm_smem *mem);
+void *msm_smem_new_client(struct msm_vidc_platform_resources *res);
 void msm_smem_delete_client(void *clt);
-struct context_bank_info *msm_smem_get_context_bank(void *clt,
-		bool is_secure, enum hal_buffer buffer_type);
+int msm_smem_alloc(struct smem_client *client, size_t size,
+		enum hal_buffer buffer_type, int map_kernel,
+		struct msm_smem *smem);
+int msm_smem_free(void *clt, struct msm_smem *mem);
 int msm_smem_map_dma_buf(struct msm_vidc_inst *inst, struct msm_smem *smem);
 int msm_smem_unmap_dma_buf(struct msm_vidc_inst *inst, struct msm_smem *smem);
+void msm_smem_release_mappings(struct smem_client *client,
+		enum hal_buffer buffer_type);
 void *msm_smem_get_dma_buf(int fd);
 void msm_smem_put_dma_buf(void *dma_buf);
-void *msm_smem_get_handle(struct smem_client *client, void *dma_buf);
-void msm_smem_put_handle(struct smem_client *client, void *handle);
-int msm_smem_cache_operations(struct smem_client *client,
-		void *handle, unsigned long offset, unsigned long size,
+int msm_smem_cache_operations(struct smem_client *client, void *dma_buf,
+		unsigned long offset, unsigned long size,
 		enum smem_cache_ops cache_op);
 void msm_vidc_fw_unload_handler(struct work_struct *work);
 /*
@@ -474,5 +465,7 @@ void msm_vidc_fw_unload_handler(struct work_struct *work);
  * whereas this is private
  */
 int msm_vidc_destroy(struct msm_vidc_inst *inst);
-void *vidc_get_drv_data(struct device *dev);
+int venus_hfi_get_resources(struct msm_vidc_platform_resources *res);
+int read_platform_resources(struct msm_vidc_core *core,
+		struct platform_device *pdev);
 #endif

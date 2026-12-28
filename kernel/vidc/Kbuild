@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# modprobe knows it as msm_vidc
+obj-m += msm-vidc.o
+
+# hfi packets end in arrays of one element that hold more
+ccflags-y += -I$(src) -I$(src)/uapi -fstrict-flex-arrays=0
+
+msm-vidc-y := msm_v4l2_vidc.o \
+	msm_vidc_platform.o \
+	msm_vidc.o \
+	msm_vidc_common.o \
+	msm_vidc_clocks.o \
+	msm_vidc_bus.o \
+	msm_vidc_debug.o \
+	msm_vdec.o \
+	msm_venc.o \
+	msm_smem.o \
+	hfi_packetization.o \
+	hfi_response_handler.o \
+	vidc_hfi.o \
+	venus_hfi.o \
+	vidc_firmware.o

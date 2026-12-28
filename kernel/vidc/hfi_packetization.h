@@ -20,7 +20,7 @@
 
 #define call_hfi_pkt_op(q, op, ...)			\
 	(((q) && (q)->pkt_ops && (q)->pkt_ops->op) ?	\
-	((q)->pkt_ops->op(__VA_ARGS__)) : 0)
+	((q)->pkt_ops->op(__VA_ARGS__)) : -EOPNOTSUPP)
 
 enum hfi_packetization_type {
 	HFI_PACKETIZATION_4XX,

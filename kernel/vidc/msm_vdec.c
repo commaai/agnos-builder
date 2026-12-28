@@ -12,14 +12,13 @@
  */
 
 #include <linux/slab.h>
-#include <soc/qcom/scm.h>
+#include "msm_vdec.h"
 #include "msm_vidc_internal.h"
 #include "msm_vidc_common.h"
 #include "vidc_hfi_api.h"
 #include "msm_vidc_debug.h"
 #include "msm_vidc_clocks.h"
 
-#define MSM_VDEC_DVC_NAME "msm_vdec_8974"
 #define MIN_NUM_THUMBNAIL_MODE_OUTPUT_BUFFERS MIN_NUM_OUTPUT_BUFFERS
 #define MIN_NUM_THUMBNAIL_MODE_CAPTURE_BUFFERS MIN_NUM_CAPTURE_BUFFERS
 #define MIN_NUM_DEC_OUTPUT_BUFFERS 4
@@ -438,12 +437,6 @@ static struct msm_vidc_ctrl msm_vdec_ctrls[] = {
 
 #define NUM_CTRLS ARRAY_SIZE(msm_vdec_ctrls)
 
-static u32 get_frame_size_compressed_full_yuv(int plane,
-					u32 max_mbs_per_frame, u32 size_per_mb)
-{
-	return (max_mbs_per_frame * size_per_mb * 3 / 2);
-}
-
 static u32 get_frame_size_compressed(int plane,
 					u32 max_mbs_per_frame, u32 size_per_mb)
 {
@@ -721,7 +714,7 @@ int msm_vdec_enum_fmt(struct msm_vidc_inst *inst, struct v4l2_fmtdesc *f)
 
 	memset(f->reserved, 0, sizeof(f->reserved));
 	if (fmt) {
-		strlcpy(f->description, fmt->description,
+		strscpy(f->description, fmt->description,
 				sizeof(f->description));
 		f->pixelformat = fmt->fourcc;
 	} else {
@@ -1225,7 +1218,8 @@ int msm_vdec_s_ext_ctrl(struct msm_vidc_inst *inst,
 
 	hdev = inst->core->device;
 
-	v4l2_try_ext_ctrls(&inst->ctrl_handler, ctrl);
+	v4l2_try_ext_ctrls(&inst->ctrl_handler,
+			&inst->core->vdev[inst->session_type].vdev, NULL, ctrl);
 
 	ext_control = ctrl->controls;
 
@@ -1302,7 +1296,7 @@ int msm_vdec_s_ext_ctrl(struct msm_vidc_inst *inst,
 		case V4L2_CID_MPEG_VIDC_VIDEO_CONCEAL_COLOR_8BIT:
 			conceal_color.conceal_color_8bit = ext_control[i].value;
 			i++;
-			switch (ext_control[i].id) {
+			switch (i < ctrl->count ? ext_control[i].id : 0) {
 			case V4L2_CID_MPEG_VIDC_VIDEO_CONCEAL_COLOR_10BIT:
 				conceal_color.conceal_color_10bit =
 					ext_control[i].value;
