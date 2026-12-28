@@ -1354,23 +1354,18 @@ EXPORT_SYMBOL(msm_vidc_dqevent);
 static bool msm_vidc_check_for_inst_overload(struct msm_vidc_core *core)
 {
 	u32 instance_count = 0;
-	u32 secure_instance_count = 0;
 	struct msm_vidc_inst *inst = NULL;
 	bool overload = false;
 
 	mutex_lock(&core->lock);
 	list_for_each_entry(inst, &core->instances, list) {
 		instance_count++;
-		/* This flag is not updated yet for the current instance */
-		if (inst->flags & VIDC_SECURE)
-			secure_instance_count++;
 	}
 	mutex_unlock(&core->lock);
 
 	/* Instance count includes current instance as well. */
 
-	if ((instance_count > core->resources.max_inst_count) ||
-		(secure_instance_count > core->resources.max_secure_inst_count))
+	if (instance_count > core->resources.max_inst_count)
 		overload = true;
 	return overload;
 }

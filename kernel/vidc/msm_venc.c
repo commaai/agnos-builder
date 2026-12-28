@@ -1296,13 +1296,6 @@ static struct msm_vidc_format venc_formats[] = {
 		.type = CAPTURE_PORT,
 	},
 	{
-		.name = "VP8",
-		.description = "VP8 compressed format",
-		.fourcc = V4L2_PIX_FMT_VP8,
-		.get_frame_size = get_frame_size_compressed,
-		.type = CAPTURE_PORT,
-	},
-	{
 		.name = "HEVC",
 		.description = "HEVC compressed format",
 		.fourcc = V4L2_PIX_FMT_HEVC,
@@ -1322,13 +1315,6 @@ static struct msm_vidc_format venc_formats[] = {
 		.fourcc = V4L2_PIX_FMT_NV12_TP10_UBWC,
 		.get_frame_size = get_frame_size_tp10_ubwc,
 		.type = OUTPUT_PORT,
-	},
-	{
-		.name = "TME",
-		.description = "TME MBI format",
-		.fourcc = V4L2_PIX_FMT_TME,
-		.get_frame_size = get_frame_size_compressed,
-		.type = CAPTURE_PORT,
 	},
 	{
 		.name = "YCbCr Semiplanar 4:2:0 10bit",
@@ -1870,12 +1856,8 @@ int msm_venc_s_ctrl(struct msm_vidc_inst *inst, struct v4l2_ctrl *ctrl)
 		pdata = &enable;
 		break;
 	case V4L2_CID_MPEG_VIDC_VIDEO_SECURE:
-		inst->flags |= VIDC_SECURE;
-		property_id = HAL_PARAM_SECURE;
-		property_val = !!(inst->flags & VIDC_SECURE);
-		pdata = &property_val;
-		dprintk(VIDC_INFO, "Setting secure mode to: %d\n",
-				!!(inst->flags & VIDC_SECURE));
+		dprintk(VIDC_ERR, "Secure sessions are not supported\n");
+		rc = -EINVAL;
 		break;
 	case V4L2_CID_MPEG_VIDC_VIDEO_EXTRADATA: {
 		struct hal_buffer_requirements *buff_req_buffer = NULL;

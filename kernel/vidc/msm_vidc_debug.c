@@ -352,8 +352,6 @@ static ssize_t inst_info_read(struct file *file, char __user *buf,
 		inst->prop.width[CAPTURE_PORT]);
 	cur += write_str(cur, end - cur, "fps: %d\n", inst->prop.fps);
 	cur += write_str(cur, end - cur, "state: %d\n", inst->state);
-	cur += write_str(cur, end - cur, "secure: %d\n",
-		!!(inst->flags & VIDC_SECURE));
 	cur += write_str(cur, end - cur, "-----------Formats-------------\n");
 	for (i = 0; i < MAX_PORT_NUM; i++) {
 		cur += write_str(cur, end - cur, "capability: %s\n",

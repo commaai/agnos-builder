@@ -39,7 +39,6 @@
 
 #define FIRMWARE_SIZE			0X00A00000
 #define REG_ADDR_OFFSET_BITMASK	0x000FFFFF
-#define QDSS_IOVA_START 0x80001000
 
 static struct hal_device_data hal_ctxt;
 
@@ -101,11 +100,6 @@ static int __iface_cmdq_write(struct venus_hfi_device *device,
 static int __load_fw(struct venus_hfi_device *device);
 static void __unload_fw(struct venus_hfi_device *device);
 static int __tzbsp_set_video_state(enum tzbsp_video_state state);
-static int __enable_subcaches(struct venus_hfi_device *device);
-static int __set_subcaches(struct venus_hfi_device *device);
-static int __release_subcaches(struct venus_hfi_device *device);
-static int __disable_subcaches(struct venus_hfi_device *device);
-static int venus_hfi_noc_error_info(void *dev);
 
 /**
  * Utility function to enforce some of our assumptions.  Spam calls to this
@@ -128,11 +122,6 @@ static inline bool __core_in_valid_state(struct venus_hfi_device *device)
 	return device->state != VENUS_STATE_DEINIT;
 }
 
-static inline bool is_sys_cache_present(struct venus_hfi_device *device)
-{
-	return device->res->sys_cache_present;
-}
-
 static void __dump_packet(u8 *packet, enum vidc_msg_prio log_level)
 {
 	u32 c = 0, packet_size = *(u32 *)packet;
@@ -149,96 +138,6 @@ static void __dump_packet(u8 *packet, enum vidc_msg_prio log_level)
 		hex_dump_to_buffer(packet + c * row_size, bytes_to_read,
 				row_size, 4, row, sizeof(row), false);
 		dprintk(log_level, "%s\n", row);
-	}
-}
-
-static void __sim_modify_cmd_packet(u8 *packet, struct venus_hfi_device *device)
-{
-	struct hfi_cmd_sys_session_init_packet *sys_init;
-	struct hal_session *session = NULL;
-	u8 i;
-	phys_addr_t fw_bias = 0;
-
-	if (!device || !packet) {
-		dprintk(VIDC_ERR, "Invalid Param\n");
-		return;
-	} else if (!device->hal_data->firmware_base
-			|| is_iommu_present(device->res)) {
-		return;
-	}
-
-	fw_bias = device->hal_data->firmware_base;
-	sys_init = (struct hfi_cmd_sys_session_init_packet *)packet;
-
-	session = __get_session(device, sys_init->session_id);
-	if (!session) {
-		dprintk(VIDC_DBG, "%s :Invalid session id: %x\n",
-				__func__, sys_init->session_id);
-		return;
-	}
-
-	switch (sys_init->packet_type) {
-	case HFI_CMD_SESSION_EMPTY_BUFFER:
-		if (session->is_decoder) {
-			struct hfi_cmd_session_empty_buffer_compressed_packet
-			*pkt = (struct
-			hfi_cmd_session_empty_buffer_compressed_packet
-			*) packet;
-			pkt->packet_buffer -= fw_bias;
-		} else {
-			struct
-			hfi_cmd_session_empty_buffer_uncompressed_plane0_packet
-			*pkt = (struct
-			hfi_cmd_session_empty_buffer_uncompressed_plane0_packet
-			*) packet;
-			pkt->packet_buffer -= fw_bias;
-		}
-		break;
-	case HFI_CMD_SESSION_FILL_BUFFER:
-	{
-		struct hfi_cmd_session_fill_buffer_packet *pkt =
-			(struct hfi_cmd_session_fill_buffer_packet *)packet;
-		pkt->packet_buffer -= fw_bias;
-		break;
-	}
-	case HFI_CMD_SESSION_SET_BUFFERS:
-	{
-		struct hfi_cmd_session_set_buffers_packet *pkt =
-			(struct hfi_cmd_session_set_buffers_packet *)packet;
-		if (pkt->buffer_type == HFI_BUFFER_OUTPUT ||
-			pkt->buffer_type == HFI_BUFFER_OUTPUT2) {
-			struct hfi_buffer_info *buff;
-
-			buff = (struct hfi_buffer_info *) pkt->rg_buffer_info;
-			buff->buffer_addr -= fw_bias;
-			if (buff->extra_data_addr >= fw_bias)
-				buff->extra_data_addr -= fw_bias;
-		} else {
-			for (i = 0; i < pkt->num_buffers; i++)
-				pkt->rg_buffer_info[i] -= fw_bias;
-		}
-		break;
-	}
-	case HFI_CMD_SESSION_RELEASE_BUFFERS:
-	{
-		struct hfi_cmd_session_release_buffer_packet *pkt =
-			(struct hfi_cmd_session_release_buffer_packet *)packet;
-
-		if (pkt->buffer_type == HFI_BUFFER_OUTPUT ||
-			pkt->buffer_type == HFI_BUFFER_OUTPUT2) {
-			struct hfi_buffer_info *buff;
-
-			buff = (struct hfi_buffer_info *) pkt->rg_buffer_info;
-			buff->buffer_addr -= fw_bias;
-			buff->extra_data_addr -= fw_bias;
-		} else {
-			for (i = 0; i < pkt->num_buffers; i++)
-				pkt->rg_buffer_info[i] -= fw_bias;
-		}
-		break;
-	}
-	default:
-		break;
 	}
 }
 
@@ -397,71 +296,6 @@ static int __write_queue(struct vidc_iface_q_info *qinfo, u8 *packet,
 	 */
 	mb();
 	return 0;
-}
-
-static void __hal_sim_modify_msg_packet(u8 *packet,
-					struct venus_hfi_device *device)
-{
-	struct hfi_msg_sys_session_init_done_packet *sys_idle;
-	struct hal_session *session = NULL;
-	phys_addr_t fw_bias = 0;
-
-	if (!device || !packet) {
-		dprintk(VIDC_ERR, "Invalid Param\n");
-		return;
-	} else if (!device->hal_data->firmware_base
-			|| is_iommu_present(device->res)) {
-		return;
-	}
-
-	fw_bias = device->hal_data->firmware_base;
-	sys_idle = (struct hfi_msg_sys_session_init_done_packet *)packet;
-	session = __get_session(device, sys_idle->session_id);
-
-	if (!session) {
-		dprintk(VIDC_DBG, "%s: Invalid session id: %x\n",
-				__func__, sys_idle->session_id);
-		return;
-	}
-
-	switch (sys_idle->packet_type) {
-	case HFI_MSG_SESSION_FILL_BUFFER_DONE:
-		if (session->is_decoder) {
-			struct
-			hfi_msg_session_fbd_uncompressed_plane0_packet
-			*pkt_uc = (struct
-			hfi_msg_session_fbd_uncompressed_plane0_packet
-			*) packet;
-			pkt_uc->packet_buffer += fw_bias;
-		} else {
-			struct
-			hfi_msg_session_fill_buffer_done_compressed_packet
-			*pkt = (struct
-			hfi_msg_session_fill_buffer_done_compressed_packet
-			*) packet;
-			pkt->packet_buffer += fw_bias;
-		}
-		break;
-	case HFI_MSG_SESSION_EMPTY_BUFFER_DONE:
-	{
-		struct hfi_msg_session_empty_buffer_done_packet *pkt =
-		(struct hfi_msg_session_empty_buffer_done_packet *)packet;
-		pkt->packet_buffer += fw_bias;
-		break;
-	}
-	case HFI_MSG_SESSION_GET_SEQUENCE_HEADER_DONE:
-	{
-		struct
-		hfi_msg_session_get_sequence_header_done_packet
-		*pkt =
-		(struct hfi_msg_session_get_sequence_header_done_packet *)
-		packet;
-		pkt->sequence_header += fw_bias;
-		break;
-	}
-	default:
-		break;
-	}
 }
 
 static int __read_queue(struct vidc_iface_q_info *qinfo, u8 *packet,
@@ -688,141 +522,6 @@ static int __read_register(struct venus_hfi_device *device, u32 reg)
 	return rc;
 }
 
-static void __set_registers(struct venus_hfi_device *device)
-{
-	struct reg_set *reg_set;
-	int i;
-
-	if (!device->res) {
-		dprintk(VIDC_ERR,
-			"device resources null, cannot set registers\n");
-		return;
-	}
-
-	reg_set = &device->res->reg_set;
-	for (i = 0; i < reg_set->count; i++) {
-		__write_register(device, reg_set->reg_tbl[i].reg,
-				reg_set->reg_tbl[i].value);
-	}
-}
-
-/*
- * The existence of this function is a hack for 8996 (or certain Venus versions)
- * to overcome a hardware bug.  Whenever the GDSCs momentarily power collapse
- * (after calling __hand_off_regulators()), the values of the threshold
- * registers (typically programmed by TZ) are incorrectly reset.  As a result
- * reprogram these registers at certain agreed upon points.
- */
-static void __set_threshold_registers(struct venus_hfi_device *device)
-{
-	u32 version = __read_register(device, VIDC_WRAPPER_HW_VERSION);
-
-	version &= ~GENMASK(15, 0);
-	if (version != (0x3 << 28 | 0x43 << 16))
-		return;
-
-	if (__tzbsp_set_video_state(TZBSP_VIDEO_STATE_RESTORE_THRESHOLD))
-		dprintk(VIDC_ERR, "Failed to restore threshold values\n");
-}
-
-static void __iommu_detach(struct venus_hfi_device *device)
-{
-	struct context_bank_info *cb;
-
-	if (!device || !device->res) {
-		dprintk(VIDC_ERR, "Invalid parameter: %pK\n", device);
-		return;
-	}
-
-	list_for_each_entry(cb, &device->res->context_banks, list) {
-		if (cb->dev)
-			arm_iommu_detach_device(cb->dev);
-		if (cb->mapping)
-			arm_iommu_release_mapping(cb->mapping);
-	}
-}
-
-static int __devfreq_target(struct device *devfreq_dev,
-		unsigned long *freq, u32 flags)
-{
-	int rc = 0;
-	uint64_t ab = 0;
-	struct bus_info *bus = NULL, *temp = NULL;
-	struct venus_hfi_device *device = dev_get_drvdata(devfreq_dev);
-
-	venus_hfi_for_each_bus(device, temp) {
-		if (temp->dev == devfreq_dev) {
-			bus = temp;
-			break;
-		}
-	}
-
-	if (!bus) {
-		rc = -EBADHANDLE;
-		goto err_unknown_device;
-	}
-
-	/*
-	 * Clamp for all non zero frequencies. This clamp is necessary to stop
-	 * devfreq driver from spamming - Couldn't update frequency - logs, if
-	 * the scaled ab value is not part of the frequency table.
-	 */
-	if (*freq)
-		*freq = clamp_t(typeof(*freq), *freq, bus->range[0],
-				bus->range[1]);
-
-	/* we expect governors to provide values in kBps form, convert to Bps */
-	ab = *freq * 1000;
-	rc = msm_bus_scale_update_bw(bus->client, ab, 0);
-	if (rc) {
-		dprintk(VIDC_ERR, "Failed voting bus %s to ab %llu\n: %d",
-				bus->name, ab, rc);
-		goto err_unknown_device;
-	}
-
-	dprintk(VIDC_PROF, "Voting bus %s to ab %llu\n", bus->name, ab);
-
-	return 0;
-err_unknown_device:
-	return rc;
-}
-
-static int __devfreq_get_status(struct device *devfreq_dev,
-		struct devfreq_dev_status *stat)
-{
-	int rc = 0;
-	struct bus_info *bus = NULL, *temp = NULL;
-	struct venus_hfi_device *device = dev_get_drvdata(devfreq_dev);
-
-	venus_hfi_for_each_bus(device, temp) {
-		if (temp->dev == devfreq_dev) {
-			bus = temp;
-			break;
-		}
-	}
-
-	if (!bus) {
-		rc = -EBADHANDLE;
-		goto err_unknown_device;
-	}
-
-	*stat = (struct devfreq_dev_status) {
-		.private_data = &device->bus_vote,
-		/*
-		 * Put in dummy place holder values for upstream govs, our
-		 * custom gov only needs .private_data.  We should fill this in
-		 * properly if we can actually measure busy_time accurately
-		 * (which we can't at the moment)
-		 */
-		.total_time = 1,
-		.busy_time = 1,
-		.current_frequency = 0,
-	};
-
-err_unknown_device:
-	return rc;
-}
-
 static int __unvote_buses(struct venus_hfi_device *device)
 {
 	int rc = 0;
@@ -907,65 +606,6 @@ static int venus_hfi_vote_buses(void *dev, struct vidc_bus_vote_data *d, int n)
 	return rc;
 
 }
-static int __core_set_resource(struct venus_hfi_device *device,
-		struct vidc_resource_hdr *resource_hdr, void *resource_value)
-{
-	struct hfi_cmd_sys_set_resource_packet *pkt;
-	u8 packet[VIDC_IFACEQ_VAR_SMALL_PKT_SIZE];
-	int rc = 0;
-
-	if (!device || !resource_hdr || !resource_value) {
-		dprintk(VIDC_ERR, "set_res: Invalid Params\n");
-		return -EINVAL;
-	}
-
-	pkt = (struct hfi_cmd_sys_set_resource_packet *) packet;
-
-	rc = call_hfi_pkt_op(device, sys_set_resource,
-			pkt, resource_hdr, resource_value);
-	if (rc) {
-		dprintk(VIDC_ERR, "set_res: failed to create packet\n");
-		goto err_create_pkt;
-	}
-
-	rc = __iface_cmdq_write(device, pkt);
-	if (rc)
-		rc = -ENOTEMPTY;
-
-err_create_pkt:
-	return rc;
-}
-
-static int __core_release_resource(struct venus_hfi_device *device,
-		struct vidc_resource_hdr *resource_hdr)
-{
-	struct hfi_cmd_sys_release_resource_packet *pkt;
-	u8 packet[VIDC_IFACEQ_VAR_SMALL_PKT_SIZE];
-	int rc = 0;
-
-	if (!device || !resource_hdr) {
-		dprintk(VIDC_ERR, "release_res: Invalid Params\n");
-		return -EINVAL;
-	}
-
-	pkt = (struct hfi_cmd_sys_release_resource_packet *) packet;
-
-	rc = call_hfi_pkt_op(device, sys_release_resource,
-			pkt, resource_hdr);
-
-	if (rc) {
-		dprintk(VIDC_ERR, "release_res: failed to create packet\n");
-		goto err_create_pkt;
-	}
-
-	rc = __iface_cmdq_write(device, pkt);
-	if (rc)
-		rc = -ENOTEMPTY;
-
-err_create_pkt:
-	return rc;
-}
-
 static int __tzbsp_set_video_state(enum tzbsp_video_state state)
 {
 	struct tzbsp_video_set_state_req cmd = {0};
@@ -1109,7 +749,6 @@ static int __set_clocks(struct venus_hfi_device *device, u32 freq)
 				return rc;
 			}
 
-			trace_msm_vidc_perf_clock_scale(cl->name, freq);
 			dprintk(VIDC_PROF, "Scaling clock %s to %u\n",
 					cl->name, freq);
 		}
@@ -1195,7 +834,6 @@ static int __iface_cmdq_write_relaxed(struct venus_hfi_device *device,
 		goto err_q_null;
 	}
 
-	__sim_modify_cmd_packet((u8 *)pkt, device);
 	if (__resume(device)) {
 		dprintk(VIDC_ERR, "%s: Power on failed\n", __func__);
 		goto err_q_write;
@@ -1266,7 +904,6 @@ static int __iface_msgq_read(struct venus_hfi_device *device, void *pkt)
 
 	q_info = &device->iface_queues[VIDC_IFACEQ_MSGQ_IDX];
 	if (!__read_queue(q_info, (u8 *)pkt, &tx_req_is_set)) {
-		__hal_sim_modify_msg_packet((u8 *)pkt, device);
 		if (tx_req_is_set)
 			__write_register(device, VIDC_CPU_IC_SOFTINT,
 				1 << VIDC_CPU_IC_SOFTINT_H2A_SHFT);
@@ -1330,40 +967,6 @@ static void __set_queue_hdr_defaults(struct hfi_queue_header *q_hdr)
 static void __interface_queues_release(struct venus_hfi_device *device)
 {
 	int i;
-	struct hfi_mem_map_table *qdss;
-	struct hfi_mem_map *mem_map;
-	int num_entries = device->res->qdss_addr_set.count;
-	unsigned long mem_map_table_base_addr;
-	struct context_bank_info *cb;
-
-	if (device->qdss.align_virtual_addr) {
-		qdss = (struct hfi_mem_map_table *)
-			device->qdss.align_virtual_addr;
-		qdss->mem_map_num_entries = num_entries;
-		mem_map_table_base_addr =
-			device->qdss.align_device_addr +
-			sizeof(struct hfi_mem_map_table);
-		qdss->mem_map_table_base_addr =
-			(u32)mem_map_table_base_addr;
-		if ((unsigned long)qdss->mem_map_table_base_addr !=
-			mem_map_table_base_addr) {
-			dprintk(VIDC_ERR,
-				"Invalid mem_map_table_base_addr %#lx",
-				mem_map_table_base_addr);
-		}
-
-		mem_map = (struct hfi_mem_map *)(qdss + 1);
-		cb = msm_smem_get_context_bank(device->hal_client,
-					false, HAL_BUFFER_INTERNAL_CMD_QUEUE);
-
-		for (i = 0; cb && i < num_entries; i++) {
-			iommu_unmap(cb->mapping->domain,
-						mem_map[i].virtual_addr,
-						mem_map[i].size);
-		}
-
-		__smem_free(device, &device->qdss.mem_data);
-	}
 
 	__smem_free(device, &device->iface_q_table.mem_data);
 	__smem_free(device, &device->sfr.mem_data);
@@ -1377,9 +980,6 @@ static void __interface_queues_release(struct venus_hfi_device *device)
 	device->iface_q_table.align_virtual_addr = NULL;
 	device->iface_q_table.align_device_addr = 0;
 
-	device->qdss.align_virtual_addr = NULL;
-	device->qdss.align_device_addr = 0;
-
 	device->sfr.align_virtual_addr = NULL;
 	device->sfr.align_device_addr = 0;
 
@@ -1388,58 +988,6 @@ static void __interface_queues_release(struct venus_hfi_device *device)
 
 	msm_smem_delete_client(device->hal_client);
 	device->hal_client = NULL;
-}
-
-static int __get_qdss_iommu_virtual_addr(struct venus_hfi_device *dev,
-		struct hfi_mem_map *mem_map, struct dma_iommu_mapping *mapping)
-{
-	int i;
-	int rc = 0;
-	dma_addr_t iova = QDSS_IOVA_START;
-	int num_entries = dev->res->qdss_addr_set.count;
-	struct addr_range *qdss_addr_tbl = dev->res->qdss_addr_set.addr_tbl;
-
-	if (!num_entries)
-		return -ENODATA;
-
-	for (i = 0; i < num_entries; i++) {
-		if (mapping) {
-			rc = iommu_map(mapping->domain, iova,
-					qdss_addr_tbl[i].start,
-					qdss_addr_tbl[i].size,
-					IOMMU_READ | IOMMU_WRITE);
-
-			if (rc) {
-				dprintk(VIDC_ERR,
-						"IOMMU QDSS mapping failed for addr %#x\n",
-						qdss_addr_tbl[i].start);
-				rc = -ENOMEM;
-				break;
-			}
-		} else {
-			iova =  qdss_addr_tbl[i].start;
-		}
-
-		mem_map[i].virtual_addr = (u32)iova;
-		mem_map[i].physical_addr = qdss_addr_tbl[i].start;
-		mem_map[i].size = qdss_addr_tbl[i].size;
-		mem_map[i].attr = 0x0;
-
-		iova += mem_map[i].size;
-	}
-
-	if (i < num_entries) {
-		dprintk(VIDC_ERR,
-			"QDSS mapping failed, Freeing other entries %d\n", i);
-
-		for (--i; mapping && i >= 0; i--) {
-			iommu_unmap(mapping->domain,
-				mem_map[i].virtual_addr,
-				mem_map[i].size);
-		}
-	}
-
-	return rc;
 }
 
 static void __setup_ucregion_memory_map(struct venus_hfi_device *device)
@@ -1453,9 +1001,6 @@ static void __setup_ucregion_memory_map(struct venus_hfi_device *device)
 	if (device->sfr.align_device_addr)
 		__write_register(device, VIDC_SFR_ADDR,
 				(u32)device->sfr.align_device_addr);
-	if (device->qdss.align_device_addr)
-		__write_register(device, VIDC_MMAP_ADDR,
-				(u32)device->qdss.align_device_addr);
 }
 
 static int __interface_queues_init(struct venus_hfi_device *dev)
@@ -1464,22 +1009,14 @@ static int __interface_queues_init(struct venus_hfi_device *dev)
 	struct hfi_queue_header *q_hdr;
 	u32 i;
 	int rc = 0;
-	struct hfi_mem_map_table *qdss;
-	struct hfi_mem_map *mem_map;
 	struct vidc_iface_q_info *iface_q;
 	struct hfi_sfr_struct *vsfr;
 	struct vidc_mem_addr *mem_addr;
 	int offset = 0;
-	int num_entries = dev->res->qdss_addr_set.count;
-	phys_addr_t fw_bias = 0;
 	size_t q_size;
-	unsigned long mem_map_table_base_addr;
-	struct context_bank_info *cb;
 
 	q_size = SHARED_QSIZE - ALIGNED_SFR_SIZE - ALIGNED_QDSS_SIZE;
 	mem_addr = &dev->mem_addr;
-	if (!is_iommu_present(dev->res))
-		fw_bias = dev->hal_data->firmware_base;
 	rc = __smem_alloc(dev, mem_addr, q_size, 1, 0,
 			HAL_BUFFER_INTERNAL_CMD_QUEUE);
 	if (rc) {
@@ -1488,8 +1025,7 @@ static int __interface_queues_init(struct venus_hfi_device *dev)
 	}
 
 	dev->iface_q_table.align_virtual_addr = mem_addr->align_virtual_addr;
-	dev->iface_q_table.align_device_addr = mem_addr->align_device_addr -
-					fw_bias;
+	dev->iface_q_table.align_device_addr = mem_addr->align_device_addr;
 	dev->iface_q_table.mem_size = VIDC_IFACEQ_TABLE_SIZE;
 	dev->iface_q_table.mem_data = mem_addr->mem_data;
 	offset += dev->iface_q_table.mem_size;
@@ -1497,7 +1033,7 @@ static int __interface_queues_init(struct venus_hfi_device *dev)
 	for (i = 0; i < VIDC_IFACEQ_NUMQ; i++) {
 		iface_q = &dev->iface_queues[i];
 		iface_q->q_array.align_device_addr = mem_addr->align_device_addr
-			+ offset - fw_bias;
+			+ offset;
 		iface_q->q_array.align_virtual_addr =
 			mem_addr->align_virtual_addr + offset;
 		iface_q->q_array.mem_size = VIDC_IFACEQ_QUEUE_SIZE;
@@ -1507,24 +1043,6 @@ static int __interface_queues_init(struct venus_hfi_device *dev)
 		__set_queue_hdr_defaults(iface_q->q_hdr);
 	}
 
-	if ((msm_vidc_fw_debug_mode & HFI_DEBUG_MODE_QDSS) && num_entries) {
-		rc = __smem_alloc(dev, mem_addr,
-				ALIGNED_QDSS_SIZE, 1, 0,
-				HAL_BUFFER_INTERNAL_CMD_QUEUE);
-		if (rc) {
-			dprintk(VIDC_WARN,
-				"qdss_alloc_fail: QDSS messages logging will not work\n");
-			dev->qdss.align_device_addr = 0;
-		} else {
-			dev->qdss.align_device_addr =
-				mem_addr->align_device_addr - fw_bias;
-			dev->qdss.align_virtual_addr =
-				mem_addr->align_virtual_addr;
-			dev->qdss.mem_size = ALIGNED_QDSS_SIZE;
-			dev->qdss.mem_data = mem_addr->mem_data;
-		}
-	}
-
 	rc = __smem_alloc(dev, mem_addr,
 			ALIGNED_SFR_SIZE, 1, 0,
 			HAL_BUFFER_INTERNAL_CMD_QUEUE);
@@ -1532,8 +1050,7 @@ static int __interface_queues_init(struct venus_hfi_device *dev)
 		dprintk(VIDC_WARN, "sfr_alloc_fail: SFR not will work\n");
 		dev->sfr.align_device_addr = 0;
 	} else {
-		dev->sfr.align_device_addr = mem_addr->align_device_addr -
-					fw_bias;
+		dev->sfr.align_device_addr = mem_addr->align_device_addr;
 		dev->sfr.align_virtual_addr = mem_addr->align_virtual_addr;
 		dev->sfr.mem_size = ALIGNED_SFR_SIZE;
 		dev->sfr.mem_data = mem_addr->mem_data;
@@ -1569,32 +1086,6 @@ static int __interface_queues_init(struct venus_hfi_device *dev)
 	 * need of interrupt from video hardware for debug messages
 	 */
 	q_hdr->qhdr_rx_req = 0;
-
-	if (dev->qdss.align_virtual_addr) {
-		qdss = (struct hfi_mem_map_table *)dev->qdss.align_virtual_addr;
-		qdss->mem_map_num_entries = num_entries;
-		mem_map_table_base_addr = dev->qdss.align_device_addr +
-			sizeof(struct hfi_mem_map_table);
-		qdss->mem_map_table_base_addr = mem_map_table_base_addr;
-
-		mem_map = (struct hfi_mem_map *)(qdss + 1);
-		cb = msm_smem_get_context_bank(dev->hal_client, false,
-				HAL_BUFFER_INTERNAL_CMD_QUEUE);
-		if (!cb) {
-			dprintk(VIDC_ERR,
-				"%s: failed to get context bank\n", __func__);
-			return -EINVAL;
-		}
-
-		rc = __get_qdss_iommu_virtual_addr(dev, mem_map, cb->mapping);
-		if (rc) {
-			dprintk(VIDC_ERR,
-				"IOMMU mapping failed, Freeing qdss memdata\n");
-			__smem_free(dev, &dev->qdss.mem_data);
-			dev->qdss.align_virtual_addr = NULL;
-			dev->qdss.align_device_addr = 0;
-		}
-	}
 
 	vsfr = (struct hfi_sfr_struct *) dev->sfr.align_virtual_addr;
 	vsfr->bufSize = ALIGNED_SFR_SIZE;
@@ -1774,17 +1265,6 @@ static int venus_hfi_core_init(void *device)
 	if (rc || __iface_cmdq_write(dev, &version_pkt))
 		dprintk(VIDC_WARN, "Failed to send image version pkt to f/w\n");
 
-	__enable_subcaches(device);
-	__set_subcaches(device);
-
-	if (dev->res->pm_qos_latency_us) {
-#ifdef CONFIG_SMP
-		dev->qos.type = PM_QOS_REQ_AFFINE_IRQ;
-		dev->qos.irq = dev->hal_data->irq;
-#endif
-		pm_qos_add_request(&dev->qos, PM_QOS_CPU_DMA_LATENCY,
-				dev->res->pm_qos_latency_us);
-	}
 	dprintk(VIDC_DBG, "Core inited successfully\n");
 	mutex_unlock(&dev->lock);
 	return rc;
@@ -1811,10 +1291,6 @@ static int venus_hfi_core_release(void *dev)
 
 	mutex_lock(&device->lock);
 	dprintk(VIDC_DBG, "Core releasing\n");
-	if (device->res->pm_qos_latency_us &&
-		pm_qos_request_active(&device->qos))
-		pm_qos_remove_request(&device->qos);
-
 	__resume(device);
 	__set_state(device, VENUS_STATE_DEINIT);
 	__unload_fw(device);
@@ -2664,57 +2140,6 @@ err_create_pkt:
 	return rc;
 }
 
-static int __check_core_registered(struct hal_device_data core,
-		phys_addr_t fw_addr, u8 *reg_addr, u32 reg_size,
-		phys_addr_t irq)
-{
-	struct venus_hfi_device *device;
-	struct list_head *curr, *next;
-
-	if (core.dev_count) {
-		list_for_each_safe(curr, next, &core.dev_head) {
-			device = list_entry(curr,
-				struct venus_hfi_device, list);
-			if (device && device->hal_data->irq == irq &&
-				(CONTAINS(device->hal_data->
-						firmware_base,
-						FIRMWARE_SIZE, fw_addr) ||
-				CONTAINS(fw_addr, FIRMWARE_SIZE,
-						device->hal_data->
-						firmware_base) ||
-				CONTAINS(device->hal_data->
-						register_base,
-						reg_size, reg_addr) ||
-				CONTAINS(reg_addr, reg_size,
-						device->hal_data->
-						register_base) ||
-				OVERLAPS(device->hal_data->
-						register_base,
-						reg_size, reg_addr, reg_size) ||
-				OVERLAPS(reg_addr, reg_size,
-						device->hal_data->
-						register_base, reg_size) ||
-				OVERLAPS(device->hal_data->
-						firmware_base,
-						FIRMWARE_SIZE, fw_addr,
-						FIRMWARE_SIZE) ||
-				OVERLAPS(fw_addr, FIRMWARE_SIZE,
-						device->hal_data->
-						firmware_base,
-						FIRMWARE_SIZE))) {
-				return 0;
-			}
-
-			dprintk(VIDC_INFO, "Device not registered\n");
-			return -EINVAL;
-		}
-	} else {
-		dprintk(VIDC_INFO, "no device Registered\n");
-	}
-
-	return -EINVAL;
-}
-
 static void __process_fatal_error(
 		struct venus_hfi_device *device)
 {
@@ -2949,16 +2374,7 @@ static void __flush_debug_queue(struct venus_hfi_device *device, u8 *packet)
 		struct hfi_msg_sys_coverage_packet *pkt =
 			(struct hfi_msg_sys_coverage_packet *) packet;
 
-		if (pkt->packet_type == HFI_MSG_SYS_COV) {
-			int stm_size = 0;
-
-			stm_size = stm_log_inv_ts(0, 0,
-				pkt->rg_msg_data, pkt->msg_size);
-			if (stm_size == 0)
-				dprintk(VIDC_ERR,
-					"In %s, stm_log returned size of 0\n",
-					__func__);
-		} else {
+		if (pkt->packet_type != HFI_MSG_SYS_COV) {
 			struct hfi_msg_sys_debug_packet *pkt =
 				(struct hfi_msg_sys_debug_packet *) packet;
 			dprintk(log_level, "%s", pkt->rg_msg_data);
@@ -3073,16 +2489,6 @@ static int __response_handler(struct venus_hfi_device *device)
 				(struct hfi_msg_sys_init_done_packet *)
 					raw_packet, &sys_init_done);
 			info->response.cmd.data.sys_init_done = sys_init_done;
-			break;
-		case HAL_SESSION_LOAD_RESOURCE_DONE:
-			/*
-			 * Work around for H/W bug, need to re-program these
-			 * registers as part of a handshake agreement with the
-			 * firmware.  This strictly only needs to be done for
-			 * decoder secure sessions, but there's no harm in doing
-			 * so for all sessions as it's at worst a NO-OP.
-			 */
-			__set_threshold_registers(device);
 			break;
 		default:
 			break;
@@ -3255,15 +2661,6 @@ static int __init_regs_and_interrupts(struct venus_hfi_device *device,
 {
 	struct hal_data *hal = NULL;
 	int rc = 0;
-
-	rc = __check_core_registered(hal_ctxt, res->firmware_base,
-			(u8 *)(uintptr_t)res->register_base,
-			res->register_size, res->irq);
-	if (!rc) {
-		dprintk(VIDC_ERR, "Core present/Already added\n");
-		rc = -EEXIST;
-		goto err_core_init;
-	}
 
 	dprintk(VIDC_DBG, "HAL_DATA will be assigned now\n");
 	hal = (struct hal_data *)
@@ -3580,68 +2977,6 @@ err_reg_get:
 	return rc;
 }
 
-static void __deinit_subcaches(struct venus_hfi_device *device)
-{
-	struct subcache_info *sinfo = NULL;
-
-	if (!device) {
-		dprintk(VIDC_ERR, "deinit_subcaches: invalid device %pK\n",
-			device);
-		goto exit;
-	}
-
-	if (!is_sys_cache_present(device))
-		goto exit;
-
-	venus_hfi_for_each_subcache_reverse(device, sinfo) {
-		if (sinfo->subcache) {
-			dprintk(VIDC_DBG, "deinit_subcaches: %s\n",
-				sinfo->name);
-			llcc_slice_putd(sinfo->subcache);
-			sinfo->subcache = NULL;
-		}
-	}
-
-exit:
-	return;
-}
-
-static int __init_subcaches(struct venus_hfi_device *device)
-{
-	int rc = 0;
-	struct subcache_info *sinfo = NULL;
-
-	if (!device) {
-		dprintk(VIDC_ERR, "init_subcaches: invalid device %pK\n",
-			device);
-		return -EINVAL;
-	}
-
-	if (!is_sys_cache_present(device))
-		return 0;
-
-	venus_hfi_for_each_subcache(device, sinfo) {
-		sinfo->subcache = llcc_slice_getd(&device->res->pdev->dev,
-			sinfo->name);
-		if (IS_ERR_OR_NULL(sinfo->subcache)) {
-			rc = PTR_ERR(sinfo->subcache) ? : -EBADHANDLE;
-			dprintk(VIDC_ERR,
-				 "init_subcaches: invalid subcache: %s rc %d\n",
-				sinfo->name, rc);
-			sinfo->subcache = NULL;
-			goto err_subcache_get;
-		}
-		dprintk(VIDC_DBG, "init_subcaches: %s\n",
-			sinfo->name);
-	}
-
-	return 0;
-
-err_subcache_get:
-	__deinit_subcaches(device);
-	return rc;
-}
-
 static int __init_resources(struct venus_hfi_device *device,
 				struct msm_vidc_platform_resources *res)
 {
@@ -3666,10 +3001,6 @@ static int __init_resources(struct venus_hfi_device *device,
 		goto err_init_bus;
 	}
 
-	rc = __init_subcaches(device);
-	if (rc)
-		dprintk(VIDC_WARN, "Failed to init subcaches: %d\n", rc);
-
 	device->sys_init_capabilities =
 		kzalloc(sizeof(struct msm_vidc_capability)
 		* VIDC_MAX_SESSIONS, GFP_TEMPORARY);
@@ -3685,7 +3016,6 @@ err_init_clocks:
 
 static void __deinit_resources(struct venus_hfi_device *device)
 {
-	__deinit_subcaches(device);
 	__deinit_bus(device);
 	__deinit_clocks(device);
 	__deinit_regulators(device);
@@ -3744,9 +3074,6 @@ static int __protect_cp_mem(struct venus_hfi_device *device)
 				rc, resp);
 	}
 
-	trace_venus_hfi_var_done(
-		memprot.cp_start, memprot.cp_size,
-		memprot.cp_nonpixel_start, memprot.cp_nonpixel_size);
 	return rc;
 }
 
@@ -3853,170 +3180,6 @@ static int __disable_regulators(struct venus_hfi_device *device)
 	return rc;
 }
 
-static int __enable_subcaches(struct venus_hfi_device *device)
-{
-	int rc = 0;
-	u32 c = 0;
-	struct subcache_info *sinfo;
-
-	if (msm_vidc_syscache_disable || !is_sys_cache_present(device))
-		return 0;
-
-	/* Activate subcaches */
-	venus_hfi_for_each_subcache(device, sinfo) {
-		rc = llcc_slice_activate(sinfo->subcache);
-		if (rc) {
-			dprintk(VIDC_WARN, "Failed to activate %s: %d\n",
-				sinfo->name, rc);
-			msm_vidc_res_handle_fatal_hw_error(device->res, true);
-			goto err_activate_fail;
-		}
-		sinfo->isactive = true;
-		dprintk(VIDC_DBG, "Activated subcache %s\n", sinfo->name);
-		c++;
-	}
-
-	dprintk(VIDC_DBG, "Activated %d Subcaches to Venus\n", c);
-
-	return 0;
-
-err_activate_fail:
-	__release_subcaches(device);
-	__disable_subcaches(device);
-	return 0;
-}
-
-static int __set_subcaches(struct venus_hfi_device *device)
-{
-	int rc = 0;
-	u32 c = 0;
-	struct subcache_info *sinfo;
-	u32 resource[VIDC_MAX_SUBCACHE_SIZE];
-	struct hfi_resource_syscache_info_type *sc_res_info;
-	struct hfi_resource_subcache_type *sc_res;
-	struct vidc_resource_hdr rhdr;
-
-	if (device->res->sys_cache_res_set) {
-		dprintk(VIDC_DBG, "Subcaches already set to Venus\n");
-		return 0;
-	}
-
-	memset((void *)resource, 0x0, (sizeof(u32) * VIDC_MAX_SUBCACHE_SIZE));
-
-	sc_res_info = (struct hfi_resource_syscache_info_type *)resource;
-	sc_res = &(sc_res_info->rg_subcache_entries[0]);
-
-	venus_hfi_for_each_subcache(device, sinfo) {
-		if (sinfo->isactive == true) {
-			sc_res[c].size = sinfo->subcache->llcc_slice_size;
-			sc_res[c].sc_id = sinfo->subcache->llcc_slice_id;
-			c++;
-		}
-	}
-
-	/* Set resource to Venus for activated subcaches */
-	if (c) {
-		dprintk(VIDC_DBG, "Setting %d Subcaches\n", c);
-
-		rhdr.resource_handle = sc_res_info; /* cookie */
-		rhdr.resource_id = VIDC_RESOURCE_SYSCACHE;
-
-		sc_res_info->num_entries = c;
-
-		rc = __core_set_resource(device, &rhdr, (void *)sc_res_info);
-		if (rc) {
-			dprintk(VIDC_WARN, "Failed to set subcaches %d\n", rc);
-			goto err_fail_set_subacaches;
-		}
-
-		venus_hfi_for_each_subcache(device, sinfo) {
-			if (sinfo->isactive == true)
-				sinfo->isset = true;
-		}
-
-		dprintk(VIDC_DBG, "Set Subcaches done to Venus\n");
-		device->res->sys_cache_res_set = true;
-	}
-
-	return 0;
-
-err_fail_set_subacaches:
-	__disable_subcaches(device);
-
-	return 0;
-}
-
-static int __release_subcaches(struct venus_hfi_device *device)
-{
-	struct subcache_info *sinfo;
-	int rc = 0;
-	u32 c = 0;
-	u32 resource[VIDC_MAX_SUBCACHE_SIZE];
-	struct hfi_resource_syscache_info_type *sc_res_info;
-	struct hfi_resource_subcache_type *sc_res;
-	struct vidc_resource_hdr rhdr;
-
-	if (msm_vidc_syscache_disable || !is_sys_cache_present(device))
-		return 0;
-
-	memset((void *)resource, 0x0, (sizeof(u32) * VIDC_MAX_SUBCACHE_SIZE));
-
-	sc_res_info = (struct hfi_resource_syscache_info_type *)resource;
-	sc_res = &(sc_res_info->rg_subcache_entries[0]);
-
-	/* Release resource command to Venus */
-	venus_hfi_for_each_subcache_reverse(device, sinfo) {
-		if (sinfo->isset == true) {
-			/* Update the entry */
-			sc_res[c].size = sinfo->subcache->llcc_slice_size;
-			sc_res[c].sc_id = sinfo->subcache->llcc_slice_id;
-			c++;
-			sinfo->isset = false;
-		}
-	}
-
-	if (c > 0) {
-		dprintk(VIDC_DBG, "Releasing %d subcaches\n", c);
-		rhdr.resource_handle = sc_res_info; /* cookie */
-		rhdr.resource_id = VIDC_RESOURCE_SYSCACHE;
-
-		rc = __core_release_resource(device, &rhdr);
-		if (rc)
-			dprintk(VIDC_WARN,
-				"Failed to release %d subcaches\n", c);
-	}
-
-	device->res->sys_cache_res_set = false;
-
-	return 0;
-}
-
-static int __disable_subcaches(struct venus_hfi_device *device)
-{
-	struct subcache_info *sinfo;
-	int rc = 0;
-
-	if (msm_vidc_syscache_disable || !is_sys_cache_present(device))
-		return 0;
-
-	/* De-activate subcaches */
-	venus_hfi_for_each_subcache_reverse(device, sinfo) {
-		if (sinfo->isactive == true) {
-			dprintk(VIDC_DBG, "De-activate subcache %s\n",
-				sinfo->name);
-			rc = llcc_slice_deactivate(sinfo->subcache);
-			if (rc) {
-				dprintk(VIDC_WARN,
-					"Failed to de-activate %s: %d\n",
-					sinfo->name, rc);
-			}
-			sinfo->isactive = false;
-		}
-	}
-
-	return 0;
-}
-
 static int __venus_power_on(struct venus_hfi_device *device)
 {
 	int rc = 0;
@@ -4051,12 +3214,6 @@ static int __venus_power_on(struct venus_hfi_device *device)
 				"Failed to scale clocks, performance might be affected\n");
 		rc = 0;
 	}
-
-	/*
-	 * Re-program all of the registers that get reset as a result of
-	 * regulator_disable() and _enable()
-	 */
-	__set_registers(device);
 
 	__write_register(device, VIDC_WRAPPER_INTR_MASK,
 			VIDC_WRAPPER_INTR_MASK_A2HVCODEC_BMSK);
@@ -4115,17 +3272,11 @@ static inline int __suspend(struct venus_hfi_device *device)
 
 	dprintk(VIDC_PROF, "Entering suspend\n");
 
-	if (device->res->pm_qos_latency_us &&
-		pm_qos_request_active(&device->qos))
-		pm_qos_remove_request(&device->qos);
-
 	rc = __tzbsp_set_video_state(TZBSP_VIDEO_STATE_SUSPEND);
 	if (rc) {
 		dprintk(VIDC_WARN, "Failed to suspend video core %d\n", rc);
 		goto err_tzbsp_suspend;
 	}
-
-	__disable_subcaches(device);
 
 	__venus_power_off(device);
 	dprintk(VIDC_PROF, "Venus power off\n");
@@ -4171,25 +3322,7 @@ static inline int __resume(struct venus_hfi_device *device)
 		goto err_reset_core;
 	}
 
-	/*
-	 * Work around for H/W bug, need to reprogram these registers once
-	 * firmware is out reset
-	 */
-	__set_threshold_registers(device);
-
-	if (device->res->pm_qos_latency_us) {
-#ifdef CONFIG_SMP
-		device->qos.type = PM_QOS_REQ_AFFINE_IRQ;
-		device->qos.irq = device->hal_data->irq;
-#endif
-		pm_qos_add_request(&device->qos, PM_QOS_CPU_DMA_LATENCY,
-				device->res->pm_qos_latency_us);
-	}
-
 	__sys_set_debug(device, msm_vidc_fw_debug);
-
-	__enable_subcaches(device);
-	__set_subcaches(device);
 
 	dprintk(VIDC_PROF, "Resumed from power collapse\n");
 exit:
@@ -4222,7 +3355,6 @@ static int __load_fw(struct venus_hfi_device *device)
 		dprintk(VIDC_ERR, "Failed to initialize packetization\n");
 		goto fail_init_pkt;
 	}
-	trace_msm_v4l2_vidc_fw_load_start("msm_v4l2_vidc venus_fw load start");
 
 	rc = __venus_power_on(device);
 	if (rc) {
@@ -4252,7 +3384,6 @@ static int __load_fw(struct venus_hfi_device *device)
 			goto fail_protect_mem;
 		}
 	}
-	trace_msm_v4l2_vidc_fw_load_end("msm_v4l2_vidc venus_fw load end");
 	return rc;
 fail_protect_mem:
 	if (device->resources.fw.cookie)
@@ -4264,7 +3395,6 @@ fail_venus_power_on:
 fail_init_pkt:
 	__deinit_resources(device);
 fail_init_res:
-	trace_msm_v4l2_vidc_fw_load_end("msm_v4l2_vidc venus_fw load end");
 	return rc;
 }
 
@@ -4356,88 +3486,6 @@ static int venus_hfi_get_core_capabilities(void *dev)
 	mutex_unlock(&device->lock);
 
 	return rc;
-}
-
-static void __noc_error_info(struct venus_hfi_device *device, u32 core_num)
-{
-	u32 vcodec_core_video_noc_base_offs, val;
-
-	if (!device) {
-		dprintk(VIDC_ERR, "%s: null device\n", __func__);
-		return;
-	}
-	if (!core_num) {
-		vcodec_core_video_noc_base_offs =
-			VCODEC_CORE0_VIDEO_NOC_BASE_OFFS;
-	} else if (core_num == 1) {
-		vcodec_core_video_noc_base_offs =
-			VCODEC_CORE1_VIDEO_NOC_BASE_OFFS;
-	} else {
-		dprintk(VIDC_ERR, "%s: invalid core_num %u\n",
-			__func__, core_num);
-		return;
-	}
-
-	val = __read_register(device, vcodec_core_video_noc_base_offs +
-			VCODEC_COREX_VIDEO_NOC_ERR_SWID_LOW_OFFS);
-	dprintk(VIDC_ERR, "CORE%d_NOC_ERR_SWID_LOW:     %#x\n", core_num, val);
-	val = __read_register(device, vcodec_core_video_noc_base_offs +
-			VCODEC_COREX_VIDEO_NOC_ERR_SWID_HIGH_OFFS);
-	dprintk(VIDC_ERR, "CORE%d_NOC_ERR_SWID_HIGH:    %#x\n", core_num, val);
-	val = __read_register(device, vcodec_core_video_noc_base_offs +
-			VCODEC_COREX_VIDEO_NOC_ERR_MAINCTL_LOW_OFFS);
-	dprintk(VIDC_ERR, "CORE%d_NOC_ERR_MAINCTL_LOW:  %#x\n", core_num, val);
-	val = __read_register(device, vcodec_core_video_noc_base_offs +
-			VCODEC_COREX_VIDEO_NOC_ERR_ERRLOG0_LOW_OFFS);
-	dprintk(VIDC_ERR, "CORE%d_NOC_ERR_ERRLOG0_LOW:  %#x\n", core_num, val);
-	val = __read_register(device, vcodec_core_video_noc_base_offs +
-			VCODEC_COREX_VIDEO_NOC_ERR_ERRLOG0_HIGH_OFFS);
-	dprintk(VIDC_ERR, "CORE%d_NOC_ERR_ERRLOG0_HIGH: %#x\n", core_num, val);
-	val = __read_register(device, vcodec_core_video_noc_base_offs +
-			VCODEC_COREX_VIDEO_NOC_ERR_ERRLOG1_LOW_OFFS);
-	dprintk(VIDC_ERR, "CORE%d_NOC_ERR_ERRLOG1_LOW:  %#x\n", core_num, val);
-	val = __read_register(device, vcodec_core_video_noc_base_offs +
-			VCODEC_COREX_VIDEO_NOC_ERR_ERRLOG1_HIGH_OFFS);
-	dprintk(VIDC_ERR, "CORE%d_NOC_ERR_ERRLOG1_HIGH: %#x\n", core_num, val);
-	val = __read_register(device, vcodec_core_video_noc_base_offs +
-			VCODEC_COREX_VIDEO_NOC_ERR_ERRLOG2_LOW_OFFS);
-	dprintk(VIDC_ERR, "CORE%d_NOC_ERR_ERRLOG2_LOW:  %#x\n", core_num, val);
-	val = __read_register(device, vcodec_core_video_noc_base_offs +
-			VCODEC_COREX_VIDEO_NOC_ERR_ERRLOG2_HIGH_OFFS);
-	dprintk(VIDC_ERR, "CORE%d_NOC_ERR_ERRLOG2_HIGH: %#x\n", core_num, val);
-	val = __read_register(device, vcodec_core_video_noc_base_offs +
-			VCODEC_COREX_VIDEO_NOC_ERR_ERRLOG3_LOW_OFFS);
-	dprintk(VIDC_ERR, "CORE%d_NOC_ERR_ERRLOG3_LOW:  %#x\n", core_num, val);
-	val = __read_register(device, vcodec_core_video_noc_base_offs +
-			VCODEC_COREX_VIDEO_NOC_ERR_ERRLOG3_HIGH_OFFS);
-	dprintk(VIDC_ERR, "CORE%d_NOC_ERR_ERRLOG3_HIGH: %#x\n", core_num, val);
-}
-
-static int venus_hfi_noc_error_info(void *dev)
-{
-	struct venus_hfi_device *device;
-	const u32 core0 = 0, core1 = 1;
-
-	if (!dev) {
-		dprintk(VIDC_ERR, "%s: null device\n", __func__);
-		return -EINVAL;
-	}
-	device = dev;
-
-	mutex_lock(&device->lock);
-	dprintk(VIDC_ERR, "%s: non error information\n", __func__);
-
-	if (__read_register(device, VCODEC_CORE0_VIDEO_NOC_BASE_OFFS +
-			VCODEC_COREX_VIDEO_NOC_ERR_ERRVLD_LOW_OFFS))
-		__noc_error_info(device, core0);
-
-	if (__read_register(device, VCODEC_CORE1_VIDEO_NOC_BASE_OFFS +
-			VCODEC_COREX_VIDEO_NOC_ERR_ERRVLD_LOW_OFFS))
-		__noc_error_info(device, core1);
-
-	mutex_unlock(&device->lock);
-
-	return 0;
 }
 
 static int __initialize_packetization(struct venus_hfi_device *device)
@@ -4559,10 +3607,6 @@ void venus_hfi_delete_device(void *device)
 
 	dev = (struct venus_hfi_device *) device;
 
-	mutex_lock(&dev->lock);
-	__iommu_detach(dev);
-	mutex_unlock(&dev->lock);
-
 	list_for_each_entry_safe(close, tmp, &hal_ctxt.dev_head, list) {
 		if (close->hal_data->irq == dev->hal_data->irq) {
 			hal_ctxt.dev_count--;
@@ -4611,7 +3655,6 @@ static void venus_init_hfi_callbacks(struct hfi_device *hdev)
 	hdev->get_core_capabilities = venus_hfi_get_core_capabilities;
 	hdev->suspend = venus_hfi_suspend;
 	hdev->flush_debug_queue = venus_hfi_flush_debug_queue;
-	hdev->noc_error_info = venus_hfi_noc_error_info;
 	hdev->get_default_properties = venus_hfi_get_default_properties;
 }
 

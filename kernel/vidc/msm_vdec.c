@@ -511,14 +511,6 @@ struct msm_vidc_format vdec_formats[] = {
 		.type = CAPTURE_PORT,
 	},
 	{
-		.name = "Mpeg2",
-		.description = "Mpeg2 compressed format",
-		.fourcc = V4L2_PIX_FMT_MPEG2,
-		.get_frame_size = get_frame_size_compressed,
-		.type = OUTPUT_PORT,
-		.defer_outputs = false,
-	},
-	{
 		.name = "H264",
 		.description = "H264 compressed format",
 		.fourcc = V4L2_PIX_FMT_H264,
@@ -533,22 +525,6 @@ struct msm_vidc_format vdec_formats[] = {
 		.get_frame_size = get_frame_size_compressed,
 		.type = OUTPUT_PORT,
 		.defer_outputs = false,
-	},
-	{
-		.name = "VP8",
-		.description = "VP8 compressed format",
-		.fourcc = V4L2_PIX_FMT_VP8,
-		.get_frame_size = get_frame_size_compressed_full_yuv,
-		.type = OUTPUT_PORT,
-		.defer_outputs = false,
-	},
-	{
-		.name = "VP9",
-		.description = "VP9 compressed format",
-		.fourcc = V4L2_PIX_FMT_VP9,
-		.get_frame_size = get_frame_size_compressed_full_yuv,
-		.type = OUTPUT_PORT,
-		.defer_outputs = true,
 	},
 };
 
@@ -982,12 +958,8 @@ int msm_vdec_s_ctrl(struct msm_vidc_inst *inst, struct v4l2_ctrl *ctrl)
 
 		break;
 	case V4L2_CID_MPEG_VIDC_VIDEO_SECURE:
-		property_id = HAL_PARAM_SECURE;
-		inst->flags |= VIDC_SECURE;
-		property_val = !!(inst->flags & VIDC_SECURE);
-		pdata = &property_val;
-		dprintk(VIDC_DBG, "Setting secure mode to: %d\n",
-				!!(inst->flags & VIDC_SECURE));
+		dprintk(VIDC_ERR, "Secure sessions are not supported\n");
+		rc = -EINVAL;
 		break;
 	case V4L2_CID_MPEG_VIDC_VIDEO_EXTRADATA:
 		property_id = HAL_PARAM_INDEX_EXTRADATA;

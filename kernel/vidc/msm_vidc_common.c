@@ -1090,11 +1090,6 @@ static void handle_sys_init_done(enum hal_command_response cmd, void *data)
 		min_t(u32, sys_init_msg->max_sessions_supported,
 		MAX_SUPPORTED_INSTANCES) : MAX_SUPPORTED_INSTANCES;
 
-	core->resources.max_secure_inst_count =
-		core->resources.max_secure_inst_count ?
-		core->resources.max_secure_inst_count :
-		core->resources.max_inst_count;
-
 	if (core->id == MSM_VIDC_CORE_VENUS &&
 		(core->dec_codec_supported & HAL_VIDEO_CODEC_H264))
 		core->dec_codec_supported |=
@@ -2214,7 +2209,6 @@ static void handle_sys_error(enum hal_command_response cmd, void *data)
 	}
 
 	dprintk(VIDC_WARN, "SYS_ERROR received for core %pK\n", core);
-	msm_vidc_noc_error_info(core);
 	call_hfi_op(hdev, flush_debug_queue, hdev->hfi_device_data);
 	list_for_each_entry(inst, &core->instances, list) {
 		dprintk(VIDC_WARN,
@@ -3020,7 +3014,6 @@ static int msm_comm_init_core(struct msm_vidc_inst *inst)
 		goto fail_core_init;
 	}
 	core->state = VIDC_CORE_INIT;
-	core->smmu_fault_handled = false;
 	core->trigger_ssr = false;
 
 core_already_inited:
@@ -3451,7 +3444,7 @@ static int set_output_buffers(struct msm_vidc_inst *inst,
 {
 	int rc = 0;
 	struct internal_buf *binfo = NULL;
-	u32 smem_flags = 0, buffer_size;
+	u32 buffer_size;
 	struct hal_buffer_requirements *output_buf, *extradata_buf;
 	int i;
 	struct hfi_device *hdev;
@@ -3496,9 +3489,6 @@ static int set_output_buffers(struct msm_vidc_inst *inst,
 			buffer_type);
 	}
 
-	if (inst->flags & VIDC_SECURE)
-		smem_flags |= SMEM_SECURE;
-
 	if (output_buf->buffer_size) {
 		for (i = 0; i < output_buf->buffer_count_actual;
 				i++) {
@@ -3509,7 +3499,7 @@ static int set_output_buffers(struct msm_vidc_inst *inst,
 				goto fail_kzalloc;
 			}
 			rc = msm_comm_smem_alloc(inst,
-					buffer_size, 1, smem_flags,
+					buffer_size, 1, 0,
 					buffer_type, 0, &binfo->smem);
 			if (rc) {
 				dprintk(VIDC_ERR,
@@ -3677,7 +3667,6 @@ static int allocate_and_set_internal_bufs(struct msm_vidc_inst *inst,
 			struct msm_vidc_list *buf_list)
 {
 	struct internal_buf *binfo;
-	u32 smem_flags = 0;
 	int rc = 0;
 	int i = 0;
 
@@ -3687,9 +3676,6 @@ static int allocate_and_set_internal_bufs(struct msm_vidc_inst *inst,
 	if (!internal_bufreq->buffer_size)
 		return 0;
 
-	if (inst->flags & VIDC_SECURE)
-		smem_flags |= SMEM_SECURE;
-
 	for (i = 0; i < internal_bufreq->buffer_count_actual; i++) {
 		binfo = kzalloc(sizeof(*binfo), GFP_KERNEL);
 		if (!binfo) {
@@ -3698,7 +3684,7 @@ static int allocate_and_set_internal_bufs(struct msm_vidc_inst *inst,
 			goto fail_kzalloc;
 		}
 		rc = msm_comm_smem_alloc(inst, internal_bufreq->buffer_size,
-				1, smem_flags, internal_bufreq->buffer_type,
+				1, 0, internal_bufreq->buffer_type,
 				0, &binfo->smem);
 		if (rc) {
 			dprintk(VIDC_ERR,
@@ -3865,8 +3851,6 @@ exit:
 				inst->state, state);
 		msm_comm_kill_session(inst);
 	} else {
-		trace_msm_vidc_common_state_change((void *)inst,
-				inst->state, state);
 	}
 	return rc;
 }
@@ -3980,7 +3964,6 @@ int msm_vidc_comm_cmd(void *instance, union msm_v4l2_cmd *cmd)
 	case V4L2_DEC_CMD_STOP:
 	{
 		struct eos_buf *binfo = NULL;
-		u32 smem_flags = 0;
 
 		if (inst->state != MSM_VIDC_START_DONE) {
 			dprintk(VIDC_DBG,
@@ -3995,11 +3978,8 @@ int msm_vidc_comm_cmd(void *instance, union msm_v4l2_cmd *cmd)
 			break;
 		}
 
-		if (inst->flags & VIDC_SECURE)
-			smem_flags |= SMEM_SECURE;
-
 		rc = msm_comm_smem_alloc(inst,
-				SZ_4K, 1, smem_flags,
+				SZ_4K, 1, 0,
 				HAL_BUFFER_INPUT, 0, &binfo->smem);
 		if (rc) {
 			kfree(binfo);
@@ -5427,28 +5407,6 @@ enum hal_extradata_id msm_comm_get_hal_extradata_index(
 	return ret;
 };
 
-int msm_vidc_noc_error_info(struct msm_vidc_core *core)
-{
-	struct hfi_device *hdev;
-
-	if (!core || !core->device) {
-		dprintk(VIDC_WARN, "%s: Invalid parameters: %pK\n",
-			__func__, core);
-		return -EINVAL;
-	}
-
-	if (!core->resources.non_fatal_pagefaults)
-		return 0;
-
-	if (!core->smmu_fault_handled)
-		return 0;
-
-	hdev = core->device;
-	call_hfi_op(hdev, noc_error_info, hdev->hfi_device_data);
-
-	return 0;
-}
-
 int msm_vidc_trigger_ssr(struct msm_vidc_core *core,
 	enum hal_ssr_trigger_type type)
 {
@@ -6120,7 +6078,6 @@ void msm_comm_print_inst_info(struct msm_vidc_inst *inst)
 	struct internal_buf *buf;
 	bool is_decode = false;
 	enum vidc_ports port;
-	bool is_secure = false;
 
 	if (!inst) {
 		dprintk(VIDC_ERR, "%s - invalid param %pK\n",
@@ -6130,11 +6087,9 @@ void msm_comm_print_inst_info(struct msm_vidc_inst *inst)
 
 	is_decode = inst->session_type == MSM_VIDC_DECODER;
 	port = is_decode ? OUTPUT_PORT : CAPTURE_PORT;
-	is_secure = inst->flags & VIDC_SECURE;
 	dprintk(VIDC_ERR,
-			"%s session, %s, Codec type: %s HxW: %d x %d fps: %d bitrate: %d bit-depth: %s\n",
+			"%s session, Codec type: %s HxW: %d x %d fps: %d bitrate: %d bit-depth: %s\n",
 			is_decode ? "Decode" : "Encode",
-			is_secure ? "Secure" : "Non-Secure",
 			inst->fmts[port].name,
 			inst->prop.height[port], inst->prop.width[port],
 			inst->prop.fps, inst->prop.bitrate,

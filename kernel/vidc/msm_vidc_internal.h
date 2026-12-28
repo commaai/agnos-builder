@@ -206,33 +206,12 @@ struct msm_vidc_codec_data {
 	int low_power_cycles;
 };
 
-enum efuse_purpose {
-	SKU_VERSION = 0,
-};
-
-enum sku_version {
-	SKU_VERSION_0 = 0,
-	SKU_VERSION_1,
-	SKU_VERSION_2,
-};
-
-struct msm_vidc_efuse_data {
-	u32 start_address;
-	u32 size;
-	u32 mask;
-	u32 shift;
-	enum efuse_purpose purpose;
-};
-
 struct msm_vidc_platform_data {
 	struct msm_vidc_common_data *common_data;
 	unsigned int common_data_length;
 	struct msm_vidc_codec_data *codec_data;
 	unsigned int codec_data_length;
 	struct msm_vidc_csc_coeff csc_data;
-	struct msm_vidc_efuse_data *efuse_data;
-	unsigned int efuse_data_length;
-	unsigned int sku_version;
 };
 
 struct msm_vidc_format {
@@ -250,7 +229,6 @@ struct msm_vidc_drv {
 	int num_cores;
 	struct dentry *debugfs_root;
 	int thermal_level;
-	u32 sku_version;
 };
 
 struct msm_video_device {
@@ -342,7 +320,6 @@ struct msm_vidc_debug {
 };
 
 enum msm_vidc_modes {
-	VIDC_SECURE = BIT(0),
 	VIDC_TURBO = BIT(1),
 	VIDC_THUMBNAIL = BIT(2),
 	VIDC_LOW_POWER = BIT(3),
@@ -368,7 +345,6 @@ struct msm_vidc_core {
 	u32 codec_count;
 	struct msm_vidc_capability *capabilities;
 	struct delayed_work fw_unload_work;
-	bool smmu_fault_handled;
 	bool trigger_ssr;
 	unsigned long min_freq;
 	unsigned long curr_freq;
@@ -454,7 +430,6 @@ struct msm_vidc_ctrl {
 void handle_cmd_response(enum hal_command_response cmd, void *data);
 int msm_vidc_trigger_ssr(struct msm_vidc_core *core,
 	enum hal_ssr_trigger_type type);
-int msm_vidc_noc_error_info(struct msm_vidc_core *core);
 int msm_vidc_check_session_supported(struct msm_vidc_inst *inst);
 int msm_vidc_check_scaling_supported(struct msm_vidc_inst *inst);
 void msm_vidc_queue_v4l2_event(struct msm_vidc_inst *inst, int event_type);

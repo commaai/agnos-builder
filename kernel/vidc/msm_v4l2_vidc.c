@@ -53,7 +53,6 @@ static int msm_v4l2_open(struct file *filp)
 	struct msm_vidc_core *core = video_drvdata(filp);
 	struct msm_vidc_inst *vidc_inst;
 
-	trace_msm_v4l2_vidc_open_start("msm_v4l2_open start");
 	vidc_inst = msm_vidc_open(core->id, vid_dev->type);
 	if (!vidc_inst) {
 		dprintk(VIDC_ERR,
@@ -63,7 +62,6 @@ static int msm_v4l2_open(struct file *filp)
 	}
 	clear_bit(V4L2_FL_USES_V4L2_FH, &vdev->flags);
 	filp->private_data = &(vidc_inst->event_handler);
-	trace_msm_v4l2_vidc_open_end("msm_v4l2_open end");
 	return 0;
 }
 
@@ -72,12 +70,10 @@ static int msm_v4l2_close(struct file *filp)
 	int rc = 0;
 	struct msm_vidc_inst *vidc_inst;
 
-	trace_msm_v4l2_vidc_close_start("msm_v4l2_close start");
 	vidc_inst = get_vidc_inst(filp, NULL);
 
 	rc = msm_vidc_close(vidc_inst);
 	filp->private_data = NULL;
-	trace_msm_v4l2_vidc_close_end("msm_v4l2_close end");
 	return rc;
 }
 
@@ -451,28 +447,9 @@ static ssize_t store_thermal_level(struct device *dev,
 static DEVICE_ATTR(thermal_level, 0644, show_thermal_level,
 		store_thermal_level);
 
-static ssize_t show_sku_version(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	return scnprintf(buf, PAGE_SIZE, "%d",
-			vidc_driver->sku_version);
-}
-
-static ssize_t store_sku_version(struct device *dev,
-		struct device_attribute *attr, const char *buf,
-		size_t count)
-{
-	dprintk(VIDC_WARN, "store platform version is not allowed\n");
-	return count;
-}
-
-static DEVICE_ATTR(sku_version, 0444, show_sku_version,
-		store_sku_version);
-
 static struct attribute *msm_vidc_core_attrs[] = {
 		&dev_attr_pwr_collapse_delay.attr,
 		&dev_attr_thermal_level.attr,
-		&dev_attr_sku_version.attr,
 		NULL
 };
 
@@ -605,8 +582,6 @@ static int msm_vidc_probe_vidc_device(struct platform_device *pdev)
 
 	core->debugfs_root = msm_vidc_debugfs_init_core(
 		core, vidc_driver->debugfs_root);
-
-	vidc_driver->sku_version = core->resources.sku_version;
 
 	dprintk(VIDC_DBG, "populating sub devices\n");
 	/*

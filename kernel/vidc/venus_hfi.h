@@ -17,7 +17,6 @@
 #include <linux/clk.h>
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
-#include <linux/pm_qos.h>
 #include <linux/spinlock.h>
 #include "vidc_hfi_api.h"
 #include "vidc_hfi_helper.h"
@@ -47,8 +46,6 @@
 
 #define VIDC_MAX_NAME_LENGTH 64
 #define VIDC_MAX_PC_SKIP_COUNT 10
-#define VIDC_MAX_SUBCACHES 4
-#define VIDC_MAX_SUBCACHE_SIZE 52
 
 struct hfi_queue_table_header {
 	u32 qtbl_version;
@@ -76,18 +73,6 @@ struct hfi_queue_header {
 	u32 qhdr_tx_irq_status;
 	u32 qhdr_read_idx;
 	u32 qhdr_write_idx;
-};
-
-struct hfi_mem_map_table {
-	u32 mem_map_num_entries;
-	u32 mem_map_table_base_addr;
-};
-
-struct hfi_mem_map {
-	u32 virtual_addr;
-	u32 physical_addr;
-	u32 size;
-	u32 attr;
 };
 
 #define VIDC_IFACEQ_TABLE_SIZE (sizeof(struct hfi_queue_table_header) \
@@ -200,12 +185,6 @@ struct vidc_iface_q_info {
 #define venus_hfi_for_each_bus_reverse(__device, __binfo) \
 	venus_hfi_for_each_thing_reverse(__device, __binfo, bus)
 
-/* Subcache set helpers */
-#define venus_hfi_for_each_subcache(__device, __sinfo) \
-	venus_hfi_for_each_thing(__device, __sinfo, subcache)
-#define venus_hfi_for_each_subcache_reverse(__device, __sinfo) \
-	venus_hfi_for_each_thing_reverse(__device, __sinfo, subcache)
-
 /* Internal data used in vidc_hal not exposed to msm_vidc*/
 struct hal_data {
 	u32 irq;
@@ -237,7 +216,6 @@ struct venus_hfi_device {
 	struct mutex lock;
 	msm_vidc_callback callback;
 	struct vidc_mem_addr iface_q_table;
-	struct vidc_mem_addr qdss;
 	struct vidc_mem_addr sfr;
 	struct vidc_mem_addr mem_addr;
 	struct vidc_iface_q_info iface_queues[VIDC_IFACEQ_NUMQ];
@@ -254,7 +232,6 @@ struct venus_hfi_device {
 	enum hfi_packetization_type packetization_type;
 	struct msm_vidc_cb_info *response_pkt;
 	u8 *raw_packet;
-	struct pm_qos_request qos;
 	unsigned int skip_pc_count;
 	struct msm_vidc_capability *sys_init_capabilities;
 };
