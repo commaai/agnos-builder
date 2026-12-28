@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Adeeb Shihadeh <adeeb@comma.ai>
+Date: Sun, 27 Dec 2026 15:30:37 -0800
+Subject: [PATCH] drm/msm/adreno: hold a CPU latency request while the GPU is
+ powered
+
+The CPUs reach their deepest idle state between the jobs of a compute
+workload, and waking up from it costs openpilot's driving model 2 ms of 32.
+Downstream's KGSL holds a request of 460 us (qcom,pm-qos-active-latency)
+for the CPU of its interrupt while the GPU is active. Hold one for all.
+---
+ drivers/gpu/drm/msm/adreno/adreno_device.c | 12 +++++++++++-
+ drivers/gpu/drm/msm/msm_gpu.h              |  4 ++++
+ 2 files changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/adreno/adreno_device.c b/drivers/gpu/drm/msm/adreno/adreno_device.c
+index 05c77fe27e..26017b6045 100644
+--- a/drivers/gpu/drm/msm/adreno/adreno_device.c
++++ b/drivers/gpu/drm/msm/adreno/adreno_device.c
+@@ -310,12 +310,19 @@ static int adreno_runtime_resume(struct device *dev)
+ 	int ret = gpu->funcs->pm_resume(gpu);
+ 	if (!ret)
+ 		ret = msm_perfcntr_resume(gpu);
++	/*
++	 * As downstream: keep the CPUs out of the deepest idle states. Waking
++	 * up from them after each job costs more than they save meanwhile.
++	 */
++	if (!ret)
++		cpu_latency_qos_add_request(&gpu->cpu_latency, 460);
+ 	return ret;
+ }
+ 
+ static int adreno_runtime_suspend(struct device *dev)
+ {
+ 	struct msm_gpu *gpu = dev_to_gpu(dev);
++	int ret;
+ 
+ 	/*
+ 	 * We should be holding a runpm ref, which will prevent
+@@ -326,7 +333,10 @@ static int adreno_runtime_suspend(struct device *dev)
+ 
+ 	msm_perfcntr_suspend(gpu);
+ 
+-	return gpu->funcs->pm_suspend(gpu);
++	ret = gpu->funcs->pm_suspend(gpu);
++	if (!ret)
++		cpu_latency_qos_remove_request(&gpu->cpu_latency);
++	return ret;
+ }
+ 
+ static void suspend_scheduler(struct msm_gpu *gpu)
+diff --git a/drivers/gpu/drm/msm/msm_gpu.h b/drivers/gpu/drm/msm/msm_gpu.h
+index bc5b31eb1e..cf8e403dd9 100644
+--- a/drivers/gpu/drm/msm/msm_gpu.h
++++ b/drivers/gpu/drm/msm/msm_gpu.h
+@@ -12,6 +12,7 @@
+ #include <linux/devfreq.h>
+ #include <linux/interconnect.h>
+ #include <linux/pm_opp.h>
++#include <linux/pm_qos.h>
+ #include <linux/regulator/consumer.h>
+ 
+ #include "msm_drv.h"
+@@ -176,6 +177,9 @@ struct msm_gpu {
+ 
+ 	struct adreno_smmu_priv adreno_smmu;
+ 
++	/** cpu_latency: limits the CPUs' idle states while the GPU is powered */
++	struct pm_qos_request cpu_latency;
++
+ 	struct msm_ringbuffer *rb[MSM_GPU_MAX_RINGS];
+ 	int nr_rings;
+ 

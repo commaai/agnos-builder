@@ -8,7 +8,6 @@
  */
 
 #define _GNU_SOURCE
-#include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -16,32 +15,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
 static volatile sig_atomic_t running = 1;
 static volatile sig_atomic_t exit_signum = 0;
 static void stop_sig(int s) { exit_signum = s; running = 0; }
-
-/* End-of-ramoops DDR page. Survives warm reset if DDR stays in self-refresh
- * across a PSU dropout, so ABL reads this cookie on boot to detect a mid-burn
- * power cut. */
-#define POWER_TEST_ADDR  0xB03FFFFCull
-#define POWER_TEST_MAGIC 0x57505354u   /* "WPST" */
-
-static void write_magic(uint32_t val) {
-  int fd = open("/dev/mem", O_RDWR | O_SYNC);
-  if (fd < 0) return;
-  const uintptr_t page = POWER_TEST_ADDR & ~0xFFFull;
-  const uintptr_t off = POWER_TEST_ADDR & 0xFFFull;
-  void *p = mmap(NULL, 0x1000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, (off_t)page);
-  if (p == MAP_FAILED) { close(fd); return; }
-  *(volatile uint32_t *)((char *)p + off) = val;
-  msync(p, 0x1000, MS_SYNC);
-  munmap(p, 0x1000);
-  close(fd);
-}
 
 #define MAX_SAVED 128
 static struct { char path[192]; char val[64]; } saved[MAX_SAVED];
@@ -77,25 +56,12 @@ static void restore_all(void) {
 }
 
 static void fatal_sig(int s) {
-  write_magic(0);
   restore_all();
   _exit(128 + s);
 }
 
 static void leds_on(void) {
-  save_and_write("/sys/class/leds/led:torch_0/brightness",  "500");
-  save_and_write("/sys/class/leds/led:torch_1/brightness",  "500");
   save_and_write("/sys/class/leds/led:torch_2/brightness",  "300");
-  save_and_write("/sys/class/leds/led:switch_0/brightness", "255");
-  save_and_write("/sys/class/leds/led:switch_1/brightness", "255");
-  save_and_write("/sys/class/leds/led:switch_2/brightness", "255");
-}
-
-static void cpu_bus_freq_max(void) {
-  save_and_write("/sys/class/devfreq/soc:qcom,cpubw/governor",   "performance");
-  save_and_write("/sys/class/devfreq/soc:qcom,llccbw/governor",  "performance");
-  save_and_write("/sys/class/devfreq/soc:qcom,l3-cpu0/governor", "performance");
-  save_and_write("/sys/class/devfreq/soc:qcom,l3-cpu4/governor", "performance");
 }
 
 static void pin_core(int cpu) {
@@ -205,9 +171,7 @@ int main(int argc, char **argv) {
   signal(SIGSEGV, fatal_sig);
   signal(SIGBUS, fatal_sig);
 
-  cpu_bus_freq_max();
   for (int i = 0; i < n_cores; i++) pin_core(first_cpu + i);
-  write_magic(POWER_TEST_MAGIC);
   leds_on();
 
   pthread_t th[8];
@@ -223,7 +187,6 @@ int main(int argc, char **argv) {
 
   for (int i = 0; i < n_cores; i++) pthread_join(th[i], NULL);
   restore_all();
-  write_magic(0);
   if (exit_signum) fprintf(stderr, "[power_burn_max] interrupted by signal %d\n", (int)exit_signum);
   return 0;
 }

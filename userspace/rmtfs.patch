@@ -1,0 +1,41 @@
+diff --git a/rproc.c b/rproc.c
+index 732d992..f1d6fa3 100644
+--- a/rproc.c
++++ b/rproc.c
+@@ -63,7 +63,7 @@ static int rproc_init_by_modalias(void)
+ 		if (!strstr(modalias, "-mpss-pas") && !strstr(modalias, "-mss-pil"))
+ 			goto close_modalias_fd;
+ 
+-		state_fd = openat(rproc_fd, "state", O_WRONLY);
++		state_fd = openat(rproc_fd, "state", O_RDWR);
+ 		if (state_fd < 0) {
+ 			fprintf(stderr,
+ 				"unable to open remoteproc \"state\" control file of %s\n",
+@@ -129,7 +129,7 @@ static int rproc_init_by_mss_driver(void)
+ 			if (rproc_fd < 0)
+ 				continue;
+ 
+-			state_fd = openat(rproc_fd, "state", O_WRONLY);
++			state_fd = openat(rproc_fd, "state", O_RDWR);
+ 			if (state_fd < 0) {
+ 				fprintf(stderr,
+ 					"unable to open remoteproc \"state\" control file of %s\n",
+@@ -174,12 +174,18 @@ int rproc_init(void)
+ 
+ static void *do_rproc_start(void *unused)
+ {
++	char state[7];
+ 	ssize_t ret;
+ 
++	/* The last rmtfs crashed. The kernel counts starts, and our stop has to be the last one */
++	if (pread(rproc_state_fd, state, 7, 0) == 7 && !memcmp(state, "running", 7))
++		return NULL;
++
+ 	ret = pwrite(rproc_state_fd, "start", 5, 0);
+ 	if (ret < 4) {
+ 		fprintf(stderr, "failed to update start state: %s\n",
+ 			strerror(errno));
++		exit(1);  /* so that runit tries again */
+ 	}
+ 
+ 	return NULL;

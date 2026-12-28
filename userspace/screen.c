@@ -111,7 +111,7 @@ static int scale_for(int w, int h) {
 // *** display ***
 
 // a framebuffer, or a sparse sample of it: every sx-th pixel of every sy-th row. pixels are R, G, B, X
-// bytes, the format the UI allocates (the 4.9 kernel has no GETFB2 to ask)
+// bytes, the format the UI allocates
 typedef struct {
   int w, h, sx, sy;  // native framebuffer size, sample spacing
   uint32_t *px;      // (h / sy) rows of (w / sx) pixels
@@ -415,9 +415,9 @@ static void touch_open(void) {
     if (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(bits)), bits) >= 0 && bits[ABS_MT_POSITION_X / 8] & (1 << ABS_MT_POSITION_X % 8) &&
         !ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) && !ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay)) {
       touch_fd = fd;
-      // both panels report 0 to the framebuffer's width and height, so touch units are its pixels
-      touch_w = ax.maximum;
-      touch_h = ay.maximum;
+      // both panels report 0 to the framebuffer's width - 1 and height - 1, so touch units are its pixels
+      touch_w = ax.maximum + 1;
+      touch_h = ay.maximum + 1;
     } else {
       close(fd);
     }

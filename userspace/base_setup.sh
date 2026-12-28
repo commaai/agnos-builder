@@ -41,6 +41,7 @@ apt-get install --no-install-recommends -yq \
     dnsmasq-base \
     gdb \
     git \
+    gpiod \
     iproute2 \
     iptables \
     iputils-ping \
@@ -59,12 +60,14 @@ apt-get install --no-install-recommends -yq \
     openssl \
     ppp \
     psmisc \
+    python3-libgpiod \
     rsync \
     rsyslog \
     strace \
     tmux \
     usbutils \
     vim \
+    wireless-regdb \
     wpasupplicant
 
 # Create the privileged user and hardware access groups.
@@ -77,12 +80,10 @@ usermod -aG root,video,gpio,adm,gpu,audio,disk,dialout,netdev "$USERNAME"
 echo "$USERNAME ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
 
 # Kernel and scheduling settings.
-rm /etc/sysctl.d/10-bufferbloat.conf  # this kernel doesn't have fq_codel, and sysctl fails if one doesn't exist
 echo "net.ipv4.conf.all.rp_filter = 2" >> /etc/sysctl.d/99-comma.conf
 # after a switch from Wi-Fi to Ethernet, ask for the router with the new address. it can ignore the old one, and nothing gets out for 1-3 s
 echo "net.ipv4.conf.all.arp_announce = 2" >> /etc/sysctl.d/99-comma.conf
 echo "vm.dirty_expire_centisecs = 200" >> /etc/sysctl.d/99-comma.conf
-echo "kernel.sched_boost = 1" >> /etc/sysctl.d/99-comma.conf
 echo "kernel.pid_max = 4194304" >> /etc/sysctl.d/99-comma.conf
 echo "net.unix.max_dgram_qlen = 512" >> /etc/sysctl.d/99-comma.conf
 # native crashes go to apport, for openpilot's tombstoned. its own way to set this takes a slow Python start
@@ -98,10 +99,6 @@ update-locale LANG=en_US.UTF-8
 install -d -o "$USERNAME" -g "$USERNAME" /data /persist
 install -d /config
 ln -sf /bin/bash /bin/sh
-
-# Ubuntu Base doesn't provide the merged /lib64 directory.
-mkdir /usr/lib64
-ln -s usr/lib64 /lib64
 
 /tmp/agnos/openpilot_dependencies.sh
 

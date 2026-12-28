@@ -18,10 +18,8 @@ INIT_TIMEOUT=120
 PARTITION_TIMEOUT=5
 # above PARTITION_TIMEOUT, a mount still has to find its partition and maybe format it
 MOUNT_TIMEOUT=10
-SOUND_TIMEOUT=20
-VIDEO_TIMEOUT=10
-# a DSP comes up in ~0.2s
-SUBSYS_TIMEOUT=10
+# a driver that has its firmware probes in well under a second, and the ADSP and its sound card in ~1s
+DEVICE_TIMEOUT=10
 
 RET=0
 PIDS=()
@@ -37,8 +35,6 @@ echo on > /proc/sys/kernel/printk_devkmsg
 # The clock starts in 1970. openpilot knows that a date this old isn't right yet, timesync.py sets the real one.
 # Before the jobs, they time out by the clock
 date -s 2024-01-01 > /dev/null
-# a subsystem booted before this would take the whole SoC down if it crashes
-for level in /sys/bus/msm_subsys/devices/subsys*/restart_level; do echo related > "$level"; done
 trap - ERR
 
 # run_init <function>
@@ -69,7 +65,7 @@ function wait_for {
   local start=$SECONDS timeout=$1
   shift
   until "$@"; do
-    (( SECONDS - start < timeout )) || { echo "gave up on: $*"; return 1; }
+    (( SECONDS - start < timeout )) || { echo "gave up on: $*" >&2; return 1; }
     sleep 0.01
   done
 }
@@ -123,7 +119,7 @@ function mount_firmware {
 }
 
 function mount_persist {
-  mount_part persist /persist -o ro,discard,nosuid,nodev,noexec
+  mount_part persist /persist -o ro,nosuid,nodev,noexec
 }
 
 function mount_data {
@@ -171,64 +167,88 @@ function mount_home {
   mount -t overlay overlay -o lowerdir=/usr/default/home,upperdir=/rwtmp/home_upper,workdir=/rwtmp/home_work /home
 }
 
-# wait_subsys <name>
-# a subsystem is up once the kernel marks it ONLINE, after its firmware is running and has
-# reported in. subsystem_get() finishes in a kernel worker, so the boot_adsp write returns before that
-function wait_subsys {
+# video_node <name>
+# prints the V4L2 node with that name. drivers register them in any order
+function video_node {
   local d
-  for d in /sys/bus/msm_subsys/devices/subsys*; do
-    [ "$(< "$d/name")" = "$1" ] && break
-  done
-  [ "$(< "$d/name")" = "$1" ] || { echo "no subsystem $1"; return 1; }
-  wait_for $SUBSYS_TIMEOUT grep -qx ONLINE "$d/state"
+  for d in /sys/class/video4linux/video*; do
+    [ "$(< "$d/name")" = "$1" ] && { echo "/dev/${d##*/}"; return 0; }
+  done 2>/dev/null
+  return 1
 }
 
-function start_venus {
+# remoteproc_running <name>
+function remoteproc_running {
+  local d
+  for d in /sys/class/remoteproc/remoteproc*; do
+    [ "$(< "$d/name")" = "$1" ] && [ "$(< "$d/state")" = running ] && return 0
+  done 2>/dev/null
+  return 1
+}
+
+# there's no udev to load modules, so whichever job needs a device loads its driver. the ones that
+# are modules rather than built in need /firmware when they probe, see kernel/README.md
+function start_vidc {
+  # the first open boots the video firmware from here
   wait_mount /firmware
-  wait_for $VIDEO_TIMEOUT [ -e /dev/video33 ]
-  # opening the node boots the venus encoder
-  : < /dev/video33
+  modprobe msm_vidc
+  wait_for $DEVICE_TIMEOUT video_node msm_vidc_vdec > /dev/null
+  wait_for $DEVICE_TIMEOUT video_node msm_vidc_venc > /dev/null
+  # the driver always takes these two numbers, and openpilot opens these paths
+  mkdir -p /dev/v4l/by-path
+  ln -sf ../../video32 /dev/v4l/by-path/platform-aa00000.qcom_vidc-video-index0
+  ln -sf ../../video33 /dev/v4l/by-path/platform-aa00000.qcom_vidc-video-index1
+  chgrp video /dev/video32 /dev/video33
+  chmod 660 /dev/video32 /dev/video33
 }
 
-function sound_card_ready {
-  amixer -D hw:0 controls 2>/dev/null | grep -q "SEC_MI2S_RX Audio Mixer MultiMedia1"
+function start_camera {
+  # its ICP firmware is in the rootfs, and only loads when camerad acquires the ICP
+  modprobe spectra_camera
+  local req sync
+  req=$(wait_for $DEVICE_TIMEOUT video_node cam-req-mgr)
+  sync=$(wait_for $DEVICE_TIMEOUT video_node cam_sync)
+  # camerad opens these paths, as udev named them on the downstream kernel
+  mkdir -p /dev/v4l/by-path
+  ln -sf "../../${req##*/}" /dev/v4l/by-path/platform-soc:qcom_cam-req-mgr-video-index0
+  ln -sf "../../${sync##*/}" /dev/v4l/by-path/platform-cam_sync-video-index0
+  chgrp video "$req" "$sync" /dev/media* /dev/v4l-subdev*
+  chmod 660 "$req" "$sync" /dev/media* /dev/v4l-subdev*
 }
 
 function start_sound {
   wait_mount /firmware
-  local ret=0
-
-  # for every subsystem, the modem too: don't wait for its ready interrupt
-  echo 1 > /sys/module/subsystem_restart/parameters/enable_debug
-  echo 1 > /sys/kernel/boot_adsp/boot
-
-  # the card registers long before the ADSP is up. it says ONLINE from then on, so only the ADSP's own state says it's up
-  wait_for $SOUND_TIMEOUT sound_card_ready
-
-  amixer -D hw:0 -q cset "name='SEC_MI2S_RX Audio Mixer MultiMedia1'" 1
+  local card capture ret=0
   if grep -q mici /sys/firmware/devicetree/base/model; then
-    amixer -D hw:0 -q cset "name='MultiMedia1 Mixer SEC_MI2S_TX'" 1
+    card=commamici capture=SEC_MI2S_TX
   else
-    amixer -D hw:0 -q cset "name='MultiMedia1 Mixer TERT_MI2S_TX'" 1
-    amixer -D hw:0 -q cset "name='TERT_MI2S_TX Channels'" Two
+    card=commatizi capture=TERT_MI2S_TX
   fi
 
-  # mici has no amp config, and starting Python to find that out is most of this job
-  grep -q mici /sys/firmware/devicetree/base/model || /usr/local/venv/bin/python /usr/comma/sound/amplifier.py || ret=1
+  # the ADSP boots in the background once its driver probes. its services come up with it, and
+  # the sound card registers once they have, so the card being there means sound is ready
+  modprobe qcom_q6v5_pas
+  wait_for $DEVICE_TIMEOUT remoteproc_running adsp
+  wait_for $DEVICE_TIMEOUT test -d "/proc/asound/$card"
 
-  # sound is ready, let clients in. opening a PCM before the ADSP is up floods the console with errors
-  wait_subsys adsp
+  # playback is MultiMedia1 (device 0), capture is MultiMedia2 (device 1)
+  amixer -c "$card" -q cset "name='SEC_MI2S_RX Audio Mixer MultiMedia1'" 1
+  amixer -c "$card" -q cset "name='MultiMedia2 Mixer $capture'" 1
+
+  # mici has no amp config, and starting Python to find that out is most of this job
+  [ "$card" = commamici ] || /usr/local/venv/bin/python /usr/comma/sound/amplifier.py || ret=1
+
   find /dev/snd -maxdepth 1 -type c -exec chgrp audio {} + -exec chmod 660 {} +
   return $ret
 }
 
-function set_firmware_timeout {
-  # nothing in userspace provides firmware, a request for a missing one would wait 60s
-  echo 1 > /sys/class/firmware/timeout
+function start_wifi {
+  # wlan0 only shows up once the modem is running, see rmtfs in services.sh
+  modprobe ath10k_snoc
 }
 
 function set_memory_limits {
-  # On 4.9, v2 can only do memory and process limits. services.sh puts each service in one of these.
+  # v2 is for memory and process limits. services.sh puts each service in one of these.
   mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 /sys/fs/cgroup
   mkdir -p /sys/fs/cgroup/{app/sessions,background}
   echo "+memory +pids" > /sys/fs/cgroup/cgroup.subtree_control
@@ -237,6 +257,9 @@ function set_memory_limits {
   # a process exiting with thousands of threads stalls the whole SoC, ~8 ms per 1000. the
   # background peaks under 100 tasks
   echo 512 > /sys/fs/cgroup/background/pids.max
+  # with no swap, a working set larger than RAM evicts the code of running processes, and they all stall reading it
+  # back in. when the last second's doesn't fit, this runs the OOM killer instead
+  echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms
 }
 
 function set_cpu_limits {
@@ -292,9 +315,8 @@ function setup_devices {
   local ret=0
   trap 'ret=1' ERR
 
-  # qcom_wifi reads the EFS partitions by name. the others are for the updater, reset and hardware.h
-  local efs=(modemst1 modemst2 fsc fsg)
-  local parts=("${efs[@]}" persist ssd userdata {abl,aop,boot,devcfg,system,xbl,xbl_config}_{a,b})
+  # rmtfs serves the EFS partitions to the modem. the others are for the updater, reset and hardware.h
+  local parts=(modemst1 modemst2 fsc fsg persist ssd userdata {abl,aop,boot,devcfg,system,xbl,xbl_config}_{a,b})
   local pattern
   pattern="^PARTNAME=($(IFS='|'; echo "${parts[*]}"))\$"
 
@@ -311,84 +333,70 @@ function setup_devices {
 
   # on purpose, a device that shows up after this doesn't get its permissions, unless it's hotpluggable.
   # see "no late handling" at the top
-  chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0 /dev/dri/{card,controlD,renderD}*
+  chgrp gpu /dev/dri/{card,renderD}* /dev/dma_heap/system
   # the 3X has no high speed UART
   local uart=()
   [ -e /dev/ttyHS0 ] && uart=(/dev/ttyHS*)
+  # sensord takes the IMU interrupt from the TLMM's character device
+  local tlmm
+  tlmm=$(basename /sys/bus/platform/devices/3400000.pinctrl/gpiochip*)
+  tlmm=/dev/$tlmm
   # /sys/class/gpio is for provisioning, it exports its pins as comma
-  chgrp gpio /dev/gpiochip0 /dev/i2c-* "${uart[@]}" /sys/class/gpio/{export,unexport}
-  chgrp input /dev/input/{event,mouse}* /dev/input/mice
-  chgrp video /dev/media* /dev/v4l-subdev* /dev/video*
-  chgrp disk /dev/sd* /dev/sg*
+  chgrp gpio "$tlmm" /dev/i2c-* "${uart[@]}" /sys/class/gpio/{export,unexport}
+  chgrp input /dev/input/event*
+  chgrp disk /dev/sd*
   chgrp dialout /dev/ttyMSM*
-  chmod 660 /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0 /dev/dri/{card,controlD,renderD}* \
-    /dev/gpiochip0 /dev/i2c-* "${uart[@]}" /sys/class/gpio/{export,unexport} \
-    /dev/media* /dev/v4l-subdev* /dev/video* \
-    /dev/sd* /dev/sg* \
+  chmod 660 /dev/dri/{card,renderD}* /dev/dma_heap/system \
+    "$tlmm" /dev/i2c-* "${uart[@]}" /sys/class/gpio/{export,unexport} \
+    /dev/sd* \
     /dev/ttyMSM*
-  chmod 666 /dev/input/{event,mouse}* /dev/input/mice /dev/fuse /dev/net/tun /dev/spidev*
+  chmod 666 /dev/input/event* /dev/fuse /dev/net/tun /dev/spidev*
   chmod 664 /dev/rfkill
 
   # not every display and LED is on every device
   local attr video_attrs=()
   for attr in /sys/class/backlight/panel0-backlight/{brightness,bl_power} \
-      /sys/class/leds/led:{torch,switch}_2/brightness \
-      /sys/devices/platform/soc/soc:qcom,dsi-display@0/max_brightness_percent; do
+      /sys/class/leds/led:torch_2/brightness; do
     [ -e "$attr" ] && video_attrs+=("$attr")
   done
   chgrp video "${video_attrs[@]}"
   chmod 664 "${video_attrs[@]}"
 
-  mkdir -p /dev/disk/by-partlabel /dev/block/bootdevice/by-name /dev/input/by-path /dev/v4l/by-path
+  mkdir -p /dev/disk/by-partlabel /dev/input/by-path
 
   local line path dev name
   for line in "${found[@]}"; do
     IFS== read -r path name <<< "$line"
     dev=${path%/uevent:PARTNAME}
-    dev=${dev##*/}
-    case " ${efs[*]} " in
-      *" $name "*) ln -sf "../../../$dev" "/dev/block/bootdevice/by-name/$name" ;;
-      *) ln -sf "../../$dev" "/dev/disk/by-partlabel/$name" ;;
-    esac
+    ln -sf "../../${dev##*/}" "/dev/disk/by-partlabel/$name"
   done
 
-  # the touchscreen and cameras can enumerate in any order
+  # input devices can enumerate in any order
   path=$(ls -d /sys/bus/platform/devices/894000.i2c/i2c-*/*/input/input*/event*)
   ln -sf "../${path##*/}" /dev/input/by-path/platform-894000.i2c-event
-  path=$(ls -d /sys/devices/platform/soc/soc:qcom,cam-req-mgr/video4linux/video*)
-  ln -sf "../../${path##*/}" /dev/v4l/by-path/platform-soc:qcom_cam-req-mgr-video-index0
-  path=$(ls -d /sys/devices/platform/cam_sync/video4linux/video*)
-  ln -sf "../../${path##*/}" /dev/v4l/by-path/platform-cam_sync-video-index0
-  ln -sf ../../video33 /dev/v4l/by-path/platform-aa00000.qcom_vidc-video-index1
 
   return $ret
 }
 
 function setup_gpios {
-  # a UP's TCAN driver owns some of these and nothing there uses them, it exports its own
-  grep -q "ultimate provisioning" /sys/firmware/devicetree/base/model && return 0
-
   # keep going so one bad pin doesn't take the rest with it, and fail at the end
   set +e
   local ret=0
   trap 'ret=1' ERR
 
+  # openpilot drives these through the legacy sysfs ABI, as gpio<TLMM base + pin>. lte.sh and
+  # power_drop_monitor.py take theirs by name from the character device, which an export would block
   local pins=(
     49   # SOM_ST_IO
     134  # ST_BOOT0
-    50   # LTE_RST_N
-    116  # LTE_PWRKEY
     124  # ST_RST_N
     34   # GPS_PWR_EN, not connected on mici but pigeond still drives it
-    52   # LTE_BOOT
   )
   if grep -q mici /sys/firmware/devicetree/base/model; then
     pins+=(
       33   # GPS_SAFEBOOT_N
       32   # GPS_RST_N
     )
-  elif grep -q tizi /sys/firmware/devicetree/base/model; then
-    pins+=(1264) # POWER ALERT, on the PMIC. this is the 4.9 kernel's number, where the base below is 0
   fi
 
   # the number of the SoC's first pin depends on the kernel
@@ -405,6 +413,10 @@ function setup_gpios {
   chgrp -f gpio "${nodes[@]}"
   chmod -f 770 "${nodes[@]}"
 
+  # the internal USB hub's reset, which nothing else drives
+  # shellcheck disable=SC2046  # gpiofind prints the chip and the offset
+  gpioset $(gpiofind HUB_RST_N)=1
+
   return $ret
 }
 
@@ -418,9 +430,10 @@ run_init mount_cache
 run_init mount_tmp
 run_init mount_var
 run_init mount_home
-run_init start_venus
+run_init start_vidc
+run_init start_camera
 run_init start_sound
-run_init set_firmware_timeout
+run_init start_wifi
 run_init set_memory_limits
 run_init set_cpu_limits
 run_init set_ulimits

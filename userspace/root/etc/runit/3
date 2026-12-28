@@ -1,14 +1,9 @@
 #!/bin/bash
 # Shutdown. runit reboots or powers off when this is done
 PATH=/usr/sbin:/usr/bin
-# Don't interrupt the Wi-Fi chip while it starts, ~8 s after the kernel did: it can keep its power through a reboot,
-# and then there's no Wi-Fi on the next boot
-while [ ! -e /sys/class/net/wlan0 ] && [ "$(cut -d. -f1 /proc/uptime)" -lt 15 ]; do
-  sleep 0.1
-done
 # sv measures by the clock, so first nothing sets it anymore
 sv -w 2 stop timesync
-# networkd before qcom_wifi, so access points still hear that we leave. param_watcher would start ssh and adb again
+# networkd before rmtfs, so access points still hear that we leave. param_watcher would start ssh and adb again
 sv -w 4 stop param_watcher networkd
 sv down /etc/service/*
 # lte's finish takes up to 8 s. sv's KILL can make a finish run twice
@@ -16,7 +11,10 @@ for _ in {1..90}; do
   sv status /etc/service/* | grep -qE '^(run|finish):' || break
   sleep 0.1
 done
+# most of the writing, while the watchdog is still fed. sync can't be killed, so a limit for storage that hangs
+read -r -t 60 < <(sync) || true
 # ssh sessions, and anything else that isn't a service
+# the watchdog's feeder too, so from here on a hang resets the device
 kill -TERM -1
 sleep 0.5
 kill -KILL -1

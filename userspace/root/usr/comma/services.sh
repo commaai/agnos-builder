@@ -102,12 +102,9 @@ function rsyslog_hangs {
 }
 
 function before_magic {
-  # debugfs is root only, so this hands magic the screen calibration node as fd 3. not every panel has it
-  local node=/sys/kernel/debug/dsi_dwo_video_display/mipi_command
-  if [ -e "$node" ] && exec 3<> "$node"; then
-    export LISTEN_FDS=1 LISTEN_FDNAMES=mipi_command
-  fi
-  # below 0, so the kernel's lowmemorykiller never picks the app
+  # for the screen calibration, see magic.py
+  install -d -o comma -g comma /run/panel-firmware
+  # below 0, so the kernel's OOM killer prefers everything else
   echo -500 > /proc/self/oom_score_adj
 }
 
@@ -120,7 +117,7 @@ function before_comma {
 # the session is outside this service if tmux already had a server
 function after_comma { timeout -k 1 1 sudo -u comma tmux kill-session -t comma 2> /dev/null; }
 
-# With Ubuntu 24.04 and 4.9 Kernel, the console is not properly hung up when the getty is started. Force hangup with this.
+# With Ubuntu 24.04, the console is not properly hung up when the getty is started. Force hangup with this.
 function before_console { stty -F /dev/ttyMSM0 hupcl; }
 
 # if it fails, the service ends and runit tries again
@@ -152,11 +149,6 @@ function after_adbd { [ -z "$(cat $GADGET/UDC)" ] || echo "" > $GADGET/UDC; }
 function before_ssh {
   mkdir -p /data/etc/ssh /run/sshd
   ssh-keygen -A -f /data
-}
-
-# in the background, if it hangs that mustn't stop the modem
-function before_qcom_wifi {
-  echo 1 > /sys/kernel/boot_wlan/boot_wlan &
 }
 
 function before_lte { /usr/comma/lte/lte.sh start; }
@@ -195,7 +187,9 @@ run_service app root adbd /usr/comma/adbd
 # sessions leave its cgroup, so they outlive it. see run_in_app_group.sh
 run_service background root ssh /usr/sbin/sshd -D
 run_service background root param_watcher /usr/comma/param_watcher.sh
-run_service background root qcom_wifi /usr/comma/qcom_wifi
+# the modem runs the Wi-Fi firmware. tqftpserv sends it that, rmtfs has its storage, boots it, and shuts it down
+run_service background root tqftpserv tqftpserv
+run_service background root rmtfs rmtfs -P -s
 run_service background root networkd /usr/bin/python3 -IB /usr/comma/networkd.py
 run_service background root lte sleep infinity
 run_service background comma modem /usr/bin/python3 -u /usr/comma/modem.py
@@ -203,7 +197,7 @@ run_service background root timesync /usr/bin/python3 -IS /usr/comma/timesync.py
 run_service background root avahi-daemon /usr/comma/avahi.sh
 run_service background root brightnessd $PYTHON /usr/comma/brightnessd.py
 run_service background root power_monitor $PYTHON /usr/comma/power_monitor.py
-run_service background root power_drop_monitor $PYTHON /usr/comma/power_drop_monitor.py
+run_service background root power_drop_monitor /usr/bin/python3 -u /usr/comma/power_drop_monitor.py
 run_service background root oneshots sleep infinity
 
 # This is /etc/runit/2, a service doesn't get here. Give runsvdir a directory for each, /etc/service is a link to it

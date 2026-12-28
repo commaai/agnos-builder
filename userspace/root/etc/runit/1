@@ -5,6 +5,9 @@
 # the serial console is this script's terminal, and a stray Ctrl-C there mustn't end it
 trap '' INT QUIT TSTP
 
+# Until the shutdown kills it, see kernel/README.md. setsid: the console hangs up when this exits
+setsid /usr/comma/watchdog.pl < /dev/null &
+
 # The log daemon isn't up yet, but it picks up the kernel's log. The last lines can still be on their way when this
 # exits, which hangs up the console, so ignore that and write to the slow console last.
 # Not a pipeline: this would wait for a stuck job to close it. And >() needs /dev/fd, which boot.sh makes.

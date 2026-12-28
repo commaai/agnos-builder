@@ -506,6 +506,9 @@ class Networkd:
   def start_supplicant(self):
     run("pkill", "-9", "-x", "wpa_supplicant", may_fail=True)  # it may be stuck
     run("ip", "link", "set", IFACE, "down", may_fail=True)  # after a killed hotspot, the driver starts no other one before this
+    # the Wi-Fi firmware has no address of its own. This is the one the 4.9 kernel's driver made up, so routers still know us
+    serial = int(Path("/sys/devices/soc0/serial_number").read_text()) & 0xFFFFFF
+    run("ip", "link", "set", IFACE, "address", "00:0a:f5:" + serial.to_bytes(3, "big").hex(":"))
     conf = RUN / "wpa_supplicant.conf"
     # when nothing is found, scan again after 2, 4, 8, 10 s. Don't leave that to the firmware: if it crashes, nobody scans anymore.
     # Join what the last scan of the UI found without another one

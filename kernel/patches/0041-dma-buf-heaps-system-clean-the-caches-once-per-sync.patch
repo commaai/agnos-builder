@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Adeeb Shihadeh <adeeb@comma.ai>
+Date: Sat, 26 Dec 2026 20:40:00 -0800
+Subject: [PATCH] dma-buf: heaps: system: clean the caches once per sync
+
+A DMA_BUF_IOCTL_SYNC goes over the whole buffer once per attachment, but
+the caches it works on are the CPU's. openpilot syncs every camera frame
+in each process that reads it, and the frames stay attached to the camera
+and to each video encoder, so that was three passes instead of one. It
+took a third of encoderd's CPU time.
+---
+ drivers/dma-buf/heaps/system_heap.c | 25 +++++++++++++++++++++++--
+ 1 file changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/dma-buf/heaps/system_heap.c b/drivers/dma-buf/heaps/system_heap.c
+index c8959eadc7..9ed1a532e7 100644
+--- a/drivers/dma-buf/heaps/system_heap.c
++++ b/drivers/dma-buf/heaps/system_heap.c
+@@ -12,10 +12,12 @@
+ 
+ #include <linux/cc_platform.h>
+ #include <linux/dma-buf.h>
++#include <linux/dma-map-ops.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/dma-heap.h>
+ #include <linux/err.h>
+ #include <linux/highmem.h>
++#include <linux/iommu-dma.h>
+ #include <linux/mem_encrypt.h>
+ #include <linux/mm.h>
+ #include <linux/set_memory.h>
+@@ -183,11 +185,29 @@ static void system_heap_unmap_dma_buf(struct dma_buf_attachment *attachment,
+ 	dma_unmap_sgtable(attachment->dev, table, direction, 0);
+ }
+ 
++/*
++ * The CPU's caches only need one pass over the buffer, however many devices
++ * it's mapped for. Devices that may bounce are left to the DMA API.
++ */
++static bool system_heap_needs_sync(struct dma_heap_attachment *a, bool *synced)
++{
++	if (!a->mapped)
++		return false;
++	if (!use_dma_iommu(a->dev) || sg_dma_is_swiotlb(a->table.sgl) ||
++	    dev_is_dma_coherent(a->dev))
++		return true;
++	if (*synced)
++		return false;
++	*synced = true;
++	return true;
++}
++
+ static int system_heap_dma_buf_begin_cpu_access(struct dma_buf *dmabuf,
+ 						enum dma_data_direction direction)
+ {
+ 	struct system_heap_buffer *buffer = dmabuf->priv;
+ 	struct dma_heap_attachment *a;
++	bool synced = false;
+ 
+ 	mutex_lock(&buffer->lock);
+ 
+@@ -195,7 +215,7 @@ static int system_heap_dma_buf_begin_cpu_access(struct dma_buf *dmabuf,
+ 		invalidate_kernel_vmap_range(buffer->vaddr, buffer->len);
+ 
+ 	list_for_each_entry(a, &buffer->attachments, list) {
+-		if (!a->mapped)
++		if (!system_heap_needs_sync(a, &synced))
+ 			continue;
+ 		dma_sync_sgtable_for_cpu(a->dev, &a->table, direction);
+ 	}
+@@ -209,6 +229,7 @@ static int system_heap_dma_buf_end_cpu_access(struct dma_buf *dmabuf,
+ {
+ 	struct system_heap_buffer *buffer = dmabuf->priv;
+ 	struct dma_heap_attachment *a;
++	bool synced = false;
+ 
+ 	mutex_lock(&buffer->lock);
+ 
+@@ -216,7 +237,7 @@ static int system_heap_dma_buf_end_cpu_access(struct dma_buf *dmabuf,
+ 		flush_kernel_vmap_range(buffer->vaddr, buffer->len);
+ 
+ 	list_for_each_entry(a, &buffer->attachments, list) {
+-		if (!a->mapped)
++		if (!system_heap_needs_sync(a, &synced))
+ 			continue;
+ 		dma_sync_sgtable_for_device(a->dev, &a->table, direction);
+ 	}
