@@ -8,11 +8,6 @@ CONTINUE="/data/continue.sh"
 INSTALLER="/tmp/installer"
 RESET_TRIGGER="/data/__system_reset__"
 
-# blip power to ~5W to see if the PSU is stable
-if grep -q mici /sys/firmware/devicetree/base/model; then
-  sudo timeout --kill-after=2 5 /home/comma/power_burn_max 0.3 2 &
-fi
-
 echo "waiting for magic"
 for i in {1..2000}; do
   if [ -S /tmp/drmfd.sock ]; then
