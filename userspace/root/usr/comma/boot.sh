@@ -398,11 +398,16 @@ function setup_gpios {
       32   # GPS_RST_N
     )
   elif grep -q tizi /sys/firmware/devicetree/base/model; then
-    pins+=(1264) # POWER ALERT
+    pins+=(1264) # POWER ALERT, on the PMIC. this is the 4.9 kernel's number, where the base below is 0
   fi
+
+  # the number of the SoC's first pin depends on the kernel
+  local base
+  base=$(cat /sys/bus/platform/devices/3400000.pinctrl/gpio/gpiochip*/base)
 
   local p d nodes=()
   for p in "${pins[@]}"; do
+    p=$((base + p))
     echo "$p" > /sys/class/gpio/export
     d=/sys/class/gpio/gpio$p
     nodes+=("$d" "$d"/{active_low,direction,edge,value})

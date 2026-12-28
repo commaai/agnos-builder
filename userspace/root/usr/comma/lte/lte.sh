@@ -5,9 +5,11 @@ function gpio {
   echo $2 > /sys/class/gpio/gpio$1/value
 }
 
-LTE_RST_N=50
-LTE_BOOT=52
-LTE_PWRKEY=116
+# the number of the SoC's first pin depends on the kernel
+TLMM_BASE=$(cat /sys/bus/platform/devices/3400000.pinctrl/gpio/gpiochip*/base)
+LTE_RST_N=$((TLMM_BASE + 50))
+LTE_BOOT=$((TLMM_BASE + 52))
+LTE_PWRKEY=$((TLMM_BASE + 116))
 
 function is_modem_up {
   if lsusb -d "0x2c7c:" >/dev/null 2>&1; then
