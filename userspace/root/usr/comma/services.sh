@@ -154,9 +154,8 @@ function before_ssh {
   ssh-keygen -A -f /data
 }
 
-# in the background, one that hangs mustn't stop the other or the modem
+# in the background, if it hangs that mustn't stop the modem
 function before_qcom_wifi {
-  echo 1 > /dev/ipa &
   echo 1 > /sys/kernel/boot_wlan/boot_wlan &
 }
 
