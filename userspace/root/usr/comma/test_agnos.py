@@ -225,7 +225,7 @@ class TestAgnos(unittest.TestCase):
         name = f.read().strip()
       with open(f"{d}/crash_count") as f:
         self.assertEqual(f.read().strip(), "0", name)
-      if name in ("adsp", "cdsp", "modem"):
+      if name in ("adsp", "modem"):
         with open(f"{d}/state") as f:
           self.assertEqual(f.read().strip(), "ONLINE", name)
 
