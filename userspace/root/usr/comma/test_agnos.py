@@ -239,10 +239,11 @@ class TestAgnos(unittest.TestCase):
     self.assertEqual(os.stat("/").st_dev, os.stat(f"/dev/disk/by-partlabel/system{slot}").st_rdev)
 
   def test_set_success_doesnt_write(self):
+    # the slot flags are in the boot partitions' GPT
+    disk = os.path.realpath("/dev/disk/by-partlabel/boot_a").rstrip("0123456789").split("/")[-1]
     def writes():
       os.sync()
-      with open("/sys/block/sde/stat") as f:
-        return int(f.read().split()[4])
+      return int(read(f"/sys/block/{disk}/stat").split()[4])
 
     subprocess.run(["sudo", "abctl", "--set_success"], check=True)
     before = writes()
@@ -344,7 +345,8 @@ class TestAgnos(unittest.TestCase):
     # adbd only talks over USB, so check it's running with the USB gadget bound to the port.
     # disabling ADB unbinds the gadget, which drops USB networking until it's re-enabled
     ssh = os.environ.get("SSH_CONNECTION", "").split()
-    if len(ssh) == 4 and f" {ssh[2]}/" in run("ip", "-o", "addr", "show", "usb0"):
+    usb = read("/config/usb_gadget/g1/functions/ncm.0/ifname")  # the modem can be usb0
+    if len(ssh) == 4 and f" {ssh[2]}/" in run("ip", "-o", "addr", "show", usb):
       self.skipTest("this SSH session runs over USB")
 
     def gadget_bound():
