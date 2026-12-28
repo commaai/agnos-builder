@@ -1,5 +1,6 @@
-*.pyc
-*.pyo
+**/*.pyc
+**/*.pyo
+**/__pycache__
 .*.swp
 .*.swo
 **/.DS_Store
@@ -12,3 +13,4 @@ output/*
 !output/linux-headers/**
 edk2_tici/
 agnos-kernel-sdm845/
+.git
