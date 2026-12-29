@@ -96,3 +96,23 @@ jobs:
         name: agnos-artifacts
         path: output/ota
         compression-level: 0
+
+  mainline-kernel:
+    name: build mainline kernel
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Restore ccache
+      uses: actions/cache@v4
+      with:
+        path: .ccache
+        key: ccache-mainline-kernel-${{ github.run_id }}
+        restore-keys: ccache-mainline-kernel-
+
+    - name: Build kernel
+      env:
+        CCACHE_DIR: ${{ github.workspace }}/.ccache
+        CCACHE_MAXSIZE: 5G
+      run: ./kernel/build.sh

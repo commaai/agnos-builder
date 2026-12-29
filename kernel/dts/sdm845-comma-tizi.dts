@@ -1,0 +1,91 @@
+/dts-v1/;
+
+#include "sdm845-comma-common.dtsi"
+
+/ {
+	model = "comma tizi";
+	compatible = "comma,tizi", "qcom,sdm845";
+	/*
+	 * ABL boots the DTB whose board-id matches the CDT platform type. The
+	 * comma 3 is 0x20, which no DTB here matches; ABL also refuses to boot it.
+	 */
+	qcom,board-id = <0x21 0>;
+
+	/*
+	 * Touch controller supply. The enable is active high on the 3X. The
+	 * boot firmware's display driver sets PM8998 GPIO10 high on every board
+	 * except the comma 3, where it is active low (hence the downstream name
+	 * tp_3v3_en_n), and the downstream kernel never changes it. Requesting
+	 * it high at boot keeps that level without a glitch.
+	 */
+	tp3v3: tp3v3-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "tp3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&pm8998_gpios 10 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-boot-on;
+	};
+};
+
+&i2c5 {
+	touchscreen@17 {
+		compatible = "samsung,s6sy761";
+		reg = <0x17>;
+
+		interrupts-extended = <&tlmm 125 IRQ_TYPE_EDGE_FALLING>;
+
+		vdd-supply = <&tp3v3>;
+		avdd-supply = <&tp3v3>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_reset_n>;
+
+		touchscreen-size-x = <1080>;
+		touchscreen-size-y = <2160>;
+	};
+};
+
+/*
+ * The MAX98089 amplifier (0x10) is also on this bus. openpilot configures it
+ * over i2c-dev, so it has no node here.
+ */
+&i2c10 {
+	clock-frequency = <100000>;
+
+	status = "okay";
+
+	power-sensor@40 {
+		compatible = "ti,ina231";
+		reg = <0x40>;
+		shunt-resistor = <30000>;
+	};
+};
+
+/* The INA231 ALERT output, which power_drop_monitor waits on, is GPIO5 */
+&pm8998_gpios {
+	gpio-line-names =
+		/*  0 */ "", "", "", "", "POWER_ALERT", "", "", "",
+		/*  8 */ "", "", "", "", "", "", "", "",
+		/* 16 */ "", "", "", "", "", "", "", "",
+		/* 24 */ "", "";
+};
+
+&tlmm {
+	/*
+	 * The touch controller's reset, active low. The bootloader pulses it
+	 * and leaves it high; s6sy761 has no reset handling, so keep it high.
+	 */
+	touch_reset_n: touch-reset-n-state {
+		pins = "gpio104";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+		output-high;
+	};
+};
+
+&wifi {
+	qcom,calibration-variant = "comma-tizi";
+};

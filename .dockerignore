@@ -13,4 +13,5 @@ output/*
 !output/linux-headers/**
 edk2_tici/
 agnos-kernel-sdm845/
+kernel/
 .git

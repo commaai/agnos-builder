@@ -1,0 +1,147 @@
+/dts-v1/;
+
+#include "sdm845-comma-common.dtsi"
+
+/ {
+	model = "comma mici";
+	compatible = "comma,mici", "qcom,sdm845";
+	qcom,board-id = <0x22 0>;
+
+	aliases {
+		hsuart0 = &uart3;
+	};
+
+	thermal-zones {
+		intake-thermal {
+			polling-delay-passive = <1000>;
+			polling-delay = <0>;
+			thermal-sensors = <&pm8998_adc_tm 0>;
+
+			trips {
+				intake-alert {
+					temperature = <125000>;
+					hysteresis = <10000>;
+					type = "passive";
+				};
+			};
+		};
+
+		exhaust-thermal {
+			polling-delay-passive = <1000>;
+			polling-delay = <0>;
+			thermal-sensors = <&pm8998_adc_tm 1>;
+
+			trips {
+				exhaust-alert {
+					temperature = <125000>;
+					hysteresis = <10000>;
+					type = "passive";
+				};
+			};
+		};
+
+		bottom-soc-thermal {
+			polling-delay-passive = <1000>;
+			polling-delay = <0>;
+			thermal-sensors = <&pm8998_adc_tm 2>;
+
+			trips {
+				bottom-soc-alert {
+					temperature = <125000>;
+					hysteresis = <10000>;
+					type = "passive";
+				};
+			};
+		};
+
+		gnss-thermal {
+			polling-delay-passive = <1000>;
+			polling-delay = <0>;
+			thermal-sensors = <&pm8998_adc_tm 3>;
+
+			trips {
+				gnss-alert {
+					temperature = <125000>;
+					hysteresis = <10000>;
+					type = "passive";
+				};
+			};
+		};
+	};
+};
+
+&pm8998_adc {
+	channel@4d {
+		reg = <ADC5_AMUX_THM1_100K_PU>;
+		label = "intake_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+	};
+
+	channel@4e {
+		reg = <ADC5_AMUX_THM2_100K_PU>;
+		label = "exhaust_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+	};
+
+	channel@50 {
+		reg = <ADC5_AMUX_THM4_100K_PU>;
+		label = "bottom_soc_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+	};
+
+	channel@51 {
+		reg = <ADC5_AMUX_THM5_100K_PU>;
+		label = "gnss_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+	};
+};
+
+&pm8998_adc_tm {
+	status = "okay";
+
+	intake-therm@0 {
+		reg = <0>;
+		io-channels = <&pm8998_adc ADC5_AMUX_THM1_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time-us = <200>;
+	};
+
+	exhaust-therm@1 {
+		reg = <1>;
+		io-channels = <&pm8998_adc ADC5_AMUX_THM2_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time-us = <200>;
+	};
+
+	bottom-soc-therm@2 {
+		reg = <2>;
+		io-channels = <&pm8998_adc ADC5_AMUX_THM4_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time-us = <200>;
+	};
+
+	gnss-therm@3 {
+		reg = <3>;
+		io-channels = <&pm8998_adc ADC5_AMUX_THM5_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time-us = <200>;
+	};
+};
+
+/* GNSS */
+&uart3 {
+	status = "okay";
+};
+
+/* Always on, as in the downstream mici board file */
+&vreg_l8a_1p2 {
+	regulator-always-on;
+};
+
+&wifi {
+	qcom,calibration-variant = "comma-mici";
+};
