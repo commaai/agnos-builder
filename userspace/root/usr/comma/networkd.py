@@ -307,7 +307,7 @@ class Dhcp:
   def receive(self):
     p, sender = self.sock.recvfrom(2048)
     p = p[(p[0] & 0xf) * 4 + 8:]
-    if p[4:8] != self.xid:
+    if len(p) < 240 or p[4:8] != self.xid:  # cut off before the options, or not for us
       return
     i, opts = 240, {}
     while i + 1 < len(p) and p[i] != 255:
