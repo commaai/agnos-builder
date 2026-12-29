@@ -5,9 +5,10 @@ and built as one out-of-tree module, `msm-vidc.ko` (`msm_vidc` for modprobe).
 It keeps the downstream V4L2 ABI, so openpilot's encoder and decoder run
 unmodified: `/dev/video32` is the decoder and `/dev/video33` the encoder.
 
-It was imported from commaai/agnos-kernel-sdm845 `4278172f21ed`
-(`drivers/media/platform/msm/vidc`). Only what the comma four and comma 3X use
-was kept: SDM845, H.264 and HEVC, no protected content (see the git log).
+`build_kernel.sh` takes the driver from the 4.9 kernel (`agnos-kernel-sdm845`,
+`drivers/media/platform/msm/vidc`) and applies `vidc.patch`, which keeps only
+what the comma four and comma 3X use: SDM845, H.264 and HEVC, no protected
+content.
 
 - `msm_v4l2_vidc.c`, `msm_vidc.c`, `msm_venc.c` and `msm_vdec.c` are the V4L2
   side. `msm_vidc_common.c` runs each session's state machine.
@@ -28,7 +29,8 @@ was kept: SDM845, H.264 and HEVC, no protected content (see the git log).
   kernel added to the V4L2 headers.
 - The device tree node is mainline's `&venus`, with another compatible, in
   `../dts/sdm845-comma-common.dtsi`.
-- vb2 comes from mainline as modules, selected by `CONFIG_VIDEO_QCOM_CAMSS=m`.
+- vb2 comes from mainline. `CONFIG_VIDEO_QCOM_CAMSS=m` selects the part for
+  scattered buffers.
 - The buffer flags `V4L2_QCOM_BUF_DROP_FRAME` and
   `V4L2_QCOM_BUF_END_OF_SUBFRAME` use bits that mainline's V4L2 took for
   itself, so clients don't get them. openpilot doesn't use them.

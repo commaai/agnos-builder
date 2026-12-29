@@ -6,15 +6,14 @@ request-manager, sync, sensor, ISP (IFE) and ICP ABI that openpilot's camerad
 uses. Mainline CAMSS can only capture RAW, so this driver stays until mainline
 has an ISP.
 
-It was imported from commaai/vamos `7626c378c3d5` (`kernel/spectra-camera`).
-Only the objects listed in `Kbuild` are built. The downstream Makefiles,
-Kconfig and the unused AL6100 companion-ISP driver were dropped, and so was
-every block openpilot's camerad never opens (see the git log).
+`build_kernel.sh` takes the stack from the 4.9 kernel (`agnos-kernel-sdm845`)
+and applies `spectra.patch`. Only the objects listed in `Kbuild` are built,
+which leaves out every block openpilot's camerad never opens.
 
 - `spectra_module.c` registers the components in dependency order and
   unregisters them in reverse.
 - `uapi/` holds the camera headers that `build_kernel.sh` installs into
-  `output/linux-headers`. They are stored as `headers_install` output.
+  `output/linux-headers`. The patch makes them what `headers_install` would.
 - The device tree nodes live in `../dts/sdm845-comma-spectra.dtsi`.
 - `CONFIG_GPIO_SHARED` must stay off, because Spectra arbitrates its shared
   sensor GPIOs itself. The patch "gpio: allow disabling automatic shared GPIO

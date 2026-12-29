@@ -20,7 +20,7 @@ Run once to set things up:
 git clone https://github.com/commaai/agnos-builder.git
 
 cd agnos-builder
-git submodule update --init --depth 1 kernel/linux
+git submodule update --init --depth 1 kernel/linux agnos-kernel-sdm845
 ./tools/extract_tools.sh
 ```
 

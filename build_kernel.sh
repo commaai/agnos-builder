@@ -24,7 +24,7 @@ if [[ "$(uname)" == 'Darwin' ]]; then
   fi
 fi
 
-git submodule update --init --depth 1 kernel/linux
+git submodule update --init --depth 1 kernel/linux agnos-kernel-sdm845
 
 # Patched kernel source, regenerated only when the pin, patches, DTS or config change.
 # Objects live in $OUT_DIR, so a regenerated source tree still builds incrementally.
@@ -41,13 +41,33 @@ if [ "$(cat $SRC_DIR/.agnos-source 2>/dev/null)" != "$SOURCE_ID" ]; then
   echo "$SOURCE_ID" > $SRC_DIR/.agnos-source
 fi
 
-rm -rf $SPECTRA_DIR
-mkdir -p $SPECTRA_DIR
-cp -a kernel/spectra/. $SPECTRA_DIR
+# The camera and video drivers are the 4.9 kernel's with a patch and a few files of our own
+stock() { # stock OUTPUT_DIR PATH_IN_THE_4.9_KERNEL...: extracts the files of PATH, without their directories above it
+  local out=$1 path
+  shift
+  mkdir -p $out
+  for path in "$@"; do
+    git -C agnos-kernel-sdm845 archive "HEAD:$(dirname $path)" $(basename $path) | tar -x -C $out
+  done
+}
+port() { # port OUTPUT_DIR kernel/DRIVER
+  git -C $1 init -q
+  git -C $1 add -Af  # so that git diff in there is the patch
+  git -C $1 apply --whitespace=nowarn $DIR/$2/$(basename $2).patch
+  cp -a $2/. $1
+}
 
-rm -rf $VIDC_DIR
-mkdir -p $VIDC_DIR
-cp -a kernel/vidc/. $VIDC_DIR
+rm -rf $SPECTRA_DIR $VIDC_DIR
+stock $SPECTRA_DIR drivers/media/platform/msm/camera
+stock $SPECTRA_DIR/uapi/media include/uapi/media/{cam_{cpas,defs,icp,isp,isp_ife,isp_vfe,req_mgr,sensor,sync},msm_camsensor_sdk}.h
+port $SPECTRA_DIR kernel/spectra
+
+VIDC=drivers/media/platform/msm/vidc
+stock $VIDC_DIR $(git -C agnos-kernel-sdm845 ls-tree --name-only HEAD $VIDC/ | grep '\.[ch]$') \
+  $VIDC/governors/{fixedpoint.h,msm_vidc_dyn_gov.c} include/media/msm_vidc.h
+mv $VIDC_DIR/msm_vidc_dyn_gov.c $VIDC_DIR/msm_vidc_bus.c
+stock $VIDC_DIR/uapi/media include/uapi/media/{msm_media_info,msm_vidc}.h
+port $VIDC_DIR kernel/vidc
 
 # Reproducible: timestamp the build with the kernel pin's commit date
 export KBUILD_BUILD_TIMESTAMP="$(git -C kernel/linux log -1 --format=%cd)"
