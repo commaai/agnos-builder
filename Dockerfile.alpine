@@ -19,6 +19,31 @@ RUN apk add --no-cache bash build-base clang lld cmake samurai curl patch perl l
 COPY ./userspace/alpine/build_adbd.sh ./userspace/adbd-linux.patch /tmp/agnos/
 RUN /tmp/agnos/build_adbd.sh
 
+# Packages from uv.lock without a musl wheel on PyPI. This is the last Alpine with Python 3.12, see base_setup.sh
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS agnos-compiler-wheels
+RUN apk add --no-cache bash build-base ccache cmake curl git linux-headers meson patch perl pkgconf python3-dev samurai tar uv xz
+COPY ./userspace/alpine/build_wheels.sh /tmp/agnos/
+
+FROM agnos-compiler-wheels AS agnos-compiler-wheels-comma-deps
+RUN apk add --no-cache autoconf automake bison cargo flex libdrm-dev libtool libx11-dev libxcursor-dev libxext-dev libxi-dev \
+    libxinerama-dev libxkbcommon-dev libxrandr-dev mesa-dev wayland-dev wayland-protocols
+RUN /tmp/agnos/build_wheels.sh comma_deps 3613e857b94d22474ec782a0aa3c1682f52b9a8d 122 raylib
+RUN /tmp/agnos/build_wheels.sh comma_deps 7a2fb90ebed0f3f352149f5a6619cf91da3f9db1 123 fastcapnp
+RUN /tmp/agnos/build_wheels.sh comma_deps 0e2a20a3751663f9bdb5ef1a9fe0bda24b829c43 105 \
+    capnproto zstd ffmpeg libusb json11 ncurses eigen acados git-lfs imgui
+
+FROM agnos-compiler-wheels AS agnos-compiler-wheels-gcc-arm-none-eabi
+RUN apk add --no-cache bison flex texinfo
+RUN /tmp/agnos/build_wheels.sh gcc_arm_none_eabi 0e2a20a3751663f9bdb5ef1a9fe0bda24b829c43 105
+
+FROM agnos-compiler-wheels AS agnos-compiler-wheels-tinymesa
+RUN apk add --no-cache bison clang20-dev clang20-static elfutils-dev expat-dev flex glslang-dev libclc-dev libdrm-dev llvm20-dev llvm20-gtest llvm20-static \
+    py3-distlib py3-mako py3-packaging py3-yaml rust rust-bindgen cbindgen rustfmt spirv-tools-dev zlib-dev zstd-dev
+RUN /tmp/agnos/build_wheels.sh tinymesa
+
+FROM agnos-compiler-wheels AS agnos-compiler-wheels-libdatachannel
+RUN /tmp/agnos/build_wheels.sh libdatachannel
+
 # setup downloads openpilot's installer, and old openpilots bring their own updater: both need glibc,
 # and gcompat is missing symbols they use. The standalone apps in agnos-apps use it too.
 # Only programs linked against glibc look in /usr/lib/aarch64-linux-gnu.
@@ -42,6 +67,18 @@ COPY --from=agnos-compiler-musl /tmp/agnos/musl.apk /tmp/agnos/
 COPY ./userspace/alpine/base_setup.sh /tmp/agnos/
 RUN /tmp/agnos/base_setup.sh
 
+# The openpilot venv. Some packages compile here, the compilers for that stay out of the image
+FROM agnos-base AS agnos-venv
+ENV CC=gcc CXX=g++
+RUN apk add --no-cache build-base cargo pax-utils
+COPY --from=agnos-compiler-wheels-comma-deps /wheels/ /tmp/agnos/wheels/
+COPY --from=agnos-compiler-wheels-gcc-arm-none-eabi /wheels/ /tmp/agnos/wheels/
+COPY --from=agnos-compiler-wheels-tinymesa /wheels/ /tmp/agnos/wheels/
+COPY --from=agnos-compiler-wheels-libdatachannel /wheels/ /tmp/agnos/wheels/
+COPY ./userspace/uv /tmp/agnos/uv
+COPY ./userspace/alpine/python_packages.sh /tmp/agnos/
+RUN /tmp/agnos/python_packages.sh
+
 # ################### #
 # ###### AGNOS ###### #
 # ################### #
@@ -51,13 +88,7 @@ COPY --from=agnos-compiler-adbd /tmp/agnos/adbd /usr/comma/adbd
 COPY --from=agnos-compiler-adbd /tmp/adbd-build/packages/modules/adb/NOTICE /usr/share/doc/adbd/NOTICE
 RUN /usr/comma/adbd --version
 
-ARG XDG_DATA_HOME="/usr/local"
-
-# Install openpilot python packages
-COPY ./userspace/uv /tmp/agnos/uv
-COPY ./userspace/alpine/python_packages.sh /tmp/agnos/
-COPY ./userspace/alpine/wheels /tmp/agnos/wheels
-RUN /tmp/agnos/python_packages.sh
+COPY --from=agnos-venv /usr/local/venv /usr/local/venv
 
 # Root filesystem overlay, all files at their final paths.
 # tar keeps the ownership and permissions of existing directories, COPY resets them.
