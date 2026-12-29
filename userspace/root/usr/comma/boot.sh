@@ -283,6 +283,8 @@ function set_hostname {
   local serial
   serial=$(sed -e 's/^.*androidboot.serialno=//' -e 's/ .*$//' /proc/cmdline)
   echo "comma-$serial" > /proc/sys/kernel/hostname
+  # Alpine's /etc/hosts is a link to this. musl has no nss-myhostname, and without DNS a lookup of our own name takes 4 s
+  echo "127.0.0.1 localhost comma comma-$serial" > /run/hosts
 }
 
 function setup_devices {

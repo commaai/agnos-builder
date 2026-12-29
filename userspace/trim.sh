@@ -23,6 +23,9 @@ rm -r "$site"/SCons/Tool/docbook/docbook-xsl-*
 # build leftovers in the zstd wheel, the real library is in zstd/install
 rm -r "$site"/{CMakeFiles,Makefile,cmake_install.cmake,cmake_uninstall.cmake,libzstd.a,libzstd.pc}
 
+# the rest is for Ubuntu's packages
+[ ! -e /etc/alpine-release ] || exit 0
+
 # Static libraries that come with the -dev packages. Linking uses the shared ones next to them.
 rm /usr/lib/python3.12/config-3.12-aarch64-linux-gnu/libpython3.12{,-pic}.a "$lib"/libpython3.12.a
 rm "$lib"/lib{gio-2.0,glib-2.0,gobject-2.0,sepol,selinux,blkid,pcre2-8,pcre2-16,pcre2-32}.a

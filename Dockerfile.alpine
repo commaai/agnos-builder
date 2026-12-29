@@ -19,6 +19,11 @@ RUN apk add --no-cache bash build-base clang lld cmake samurai curl patch perl l
 COPY ./userspace/alpine/build_adbd.sh ./userspace/adbd-linux.patch /tmp/agnos/
 RUN /tmp/agnos/build_adbd.sh
 
+# setup downloads openpilot's installer, and old openpilots bring their own updater: both need glibc,
+# and gcompat is missing symbols they use. The standalone apps in agnos-apps use it too.
+# Only programs linked against glibc look in this directory.
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS glibc
+
 # ################## #
 # ###### Base ###### #
 # ################## #
@@ -61,10 +66,17 @@ RUN --mount=type=bind,source=userspace,target=/tmp/agnos/userspace \
 # Compile the vendor Ghostty definition supplied by the root filesystem overlay.
 RUN tic -x -o /usr/share/terminfo /usr/share/terminfo/ghostty.terminfo && \
     rm /usr/share/terminfo/ghostty.terminfo
+COPY --from=glibc /usr/lib/ld-linux-aarch64.so.1 /usr/lib/
+RUN --mount=type=bind,from=glibc,source=/usr/lib/aarch64-linux-gnu,target=/tmp/agnos/glibc \
+    mkdir /usr/lib/aarch64-linux-gnu && \
+    cp /tmp/agnos/glibc/lib{c.so.6,m.so.6,pthread.so.0,dl.so.2,rt.so.1,util.so.1,gcc_s.so.1,stdc++.so.6,z.so.1} /usr/lib/aarch64-linux-gnu
+# for the LANG in services.sh, glibc programs abort without it
+COPY --from=glibc /usr/lib/locale/C.utf8 /usr/lib/locale/en_US.utf8
 # The standalone apps share their Python runtime and native libraries.
 RUN tar -xJf /usr/comma/agnos-apps.tar.xz -C /usr/comma --no-same-permissions && \
     rm /usr/comma/agnos-apps.tar.xz && \
-    for app in setup reset updater; do ln -sfn agnos-apps/$app /usr/comma/$app; done
+    for app in setup reset updater; do ln -sfn agnos-apps/$app /usr/comma/$app; done && \
+    ln -s /usr/comma/agnos-apps/raylib_nb/libdrm.so.2 /usr/lib/aarch64-linux-gnu/  # for the installer
 COPY ./userspace/root/home/$USERNAME/.config/ /root/.config
 
 RUN chown -R $USERNAME: /home/$USERNAME
@@ -80,8 +92,9 @@ RUN clang -O2 -Wall -Wextra -Werror -o /usr/comma/qcom_wifi /tmp/agnos/qcom_wifi
 # Promote SSH sessions, leaving the listening daemon in the background.
 RUN echo "session optional pam_exec.so /usr/comma/run_in_app_group.sh" >> /etc/pam.d/sshd
 
-COPY ./userspace/alpine/trim.sh /tmp/agnos/
-RUN /tmp/agnos/trim.sh && rm -r /tmp/agnos
+COPY ./userspace/trim.sh /tmp/agnos/
+COPY ./userspace/alpine/trim.sh /tmp/agnos/alpine/
+RUN /tmp/agnos/trim.sh && /tmp/agnos/alpine/trim.sh && rm -r /tmp/agnos
 
 # Setup RO rootfs
 RUN mkdir -p /rwtmp
@@ -95,7 +108,7 @@ COPY VERSION /VERSION
 # ################## #
 # ##### Image ###### #
 # ################## #
-# The same as in Dockerfile.agnos
+# The same as in Dockerfile.agnos, except for /etc/hosts
 FROM --platform=$BUILDPLATFORM ubuntu:20.04 AS agnos-image-tools
 RUN apt-get update && \
     apt-get install -yq --no-install-recommends \
@@ -115,7 +128,7 @@ ARG ZSTD
 RUN --mount=type=bind,from=agnos,target=/rootfs,rw \
     cd /rootfs && \
     ln -sf /proc/sys/kernel/hostname etc/hostname && \
-    printf "127.0.0.1    localhost.localdomain localhost\n127.0.0.1    comma\n" > etc/hosts && \
+    ln -sf /run/hosts etc/hosts && \
     ln -sf /run/networkd/resolv.conf etc/resolv.conf && \
     ln -sf ../proc/self/mounts etc/mtab && \
     setcap cap_net_raw+ep usr/bin/ping && \
