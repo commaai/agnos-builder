@@ -21,8 +21,13 @@ RUN /tmp/agnos/build_adbd.sh
 
 # setup downloads openpilot's installer, and old openpilots bring their own updater: both need glibc,
 # and gcompat is missing symbols they use. The standalone apps in agnos-apps use it too.
-# Only programs linked against glibc look in this directory.
+# Only programs linked against glibc look in /usr/lib/aarch64-linux-gnu.
+# Alpine has no netplan, networkd needs its generator for the networks an older AGNOS saved.
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS glibc
+RUN apt-get update && apt-get install -yq --no-install-recommends netplan-generator && \
+    mkdir /glibc && cd /usr/lib/aarch64-linux-gnu && \
+    cp libpthread.so.0 libdl.so.2 librt.so.1 libutil.so.1 libgcc_s.so.1 libstdc++.so.6 \
+      $(ldd /usr/libexec/netplan/generate | grep -o '/lib/aarch64[^ ]*') /glibc
 
 # ################## #
 # ###### Base ###### #
@@ -62,14 +67,13 @@ RUN --mount=type=bind,source=userspace,target=/tmp/agnos/userspace \
     for root in root alpine/root; do \
       tar -C /tmp/agnos/userspace/$root --owner=0 --group=0 --mode=go-w -cf - . | tar -C / --no-overwrite-dir -xf -; \
     done && \
-    rm -r /etc/apt /usr/comma/apt_{setup,teardown}.sh /usr/sbin/netplan
+    rm -r /etc/apt /usr/comma/apt_{setup,teardown}.sh
 # Compile the vendor Ghostty definition supplied by the root filesystem overlay.
 RUN tic -x -o /usr/share/terminfo /usr/share/terminfo/ghostty.terminfo && \
     rm /usr/share/terminfo/ghostty.terminfo
 COPY --from=glibc /usr/lib/ld-linux-aarch64.so.1 /usr/lib/
-RUN --mount=type=bind,from=glibc,source=/usr/lib/aarch64-linux-gnu,target=/tmp/agnos/glibc \
-    mkdir /usr/lib/aarch64-linux-gnu && \
-    cp /tmp/agnos/glibc/lib{c.so.6,m.so.6,pthread.so.0,dl.so.2,rt.so.1,util.so.1,gcc_s.so.1,stdc++.so.6,z.so.1} /usr/lib/aarch64-linux-gnu
+COPY --from=glibc /glibc /usr/lib/aarch64-linux-gnu
+COPY --from=glibc /usr/libexec/netplan/generate /usr/libexec/netplan/generate
 # for the LANG in services.sh, glibc programs abort without it
 COPY --from=glibc /usr/lib/locale/C.utf8 /usr/lib/locale/en_US.utf8
 # The standalone apps share their Python runtime and native libraries.
