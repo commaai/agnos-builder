@@ -1,0 +1,2 @@
+# only for building adbd
+brotli-devel libcap-devel liblz4-devel libzstd-devel protobuf protobuf-devel

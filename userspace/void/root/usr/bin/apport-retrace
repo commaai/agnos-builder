@@ -1,0 +1,21 @@
+#!/usr/bin/python3 -IS
+"""apport-retrace -s <report>: prints the backtrace, for openpilot's tombstoned"""
+import base64
+import subprocess
+import sys
+import tempfile
+import zlib
+
+with open(sys.argv[2]) as f, tempfile.NamedTemporaryFile(dir="/var/tmp") as core:
+  gz = zlib.decompressobj(wbits=31)
+  for line in f:
+    if line.startswith("ExecutablePath: "):
+      exe = line.split(": ", 1)[1].strip()
+    elif line.startswith("CoreDump: "):
+      break
+  for line in f:
+    core.write(gz.decompress(base64.b64decode(line)))
+  core.flush()
+  for title, cmd in (("stack trace", "bt full"), ("thread stack trace", "thread apply all bt full")):
+    print(f"--- {title} ---", flush=True)
+    subprocess.run(["gdb", "-batch", "-ex", cmd, exe, core.name], stderr=subprocess.DEVNULL)

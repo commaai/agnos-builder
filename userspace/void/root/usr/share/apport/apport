@@ -1,0 +1,30 @@
+#!/usr/bin/python3 -IS
+"""The kernel starts this for a crash. Writes the part of Ubuntu's apport report that openpilot's tombstoned uses"""
+import base64
+import os
+import re
+import sys
+import zlib
+
+args = dict(re.findall(r"-(\w)(\S*)", " ".join(sys.argv[1:sys.argv.index("--")])))
+exe = os.readlink(f"/proc/{args['P']}/exe")
+with open(f"/proc/{args['P']}/cmdline", "rb") as f:
+  cmdline = f.read().replace(b"\0", b" ").decode(errors="replace").replace("\n", " ").strip()
+
+path = f"/var/crash/{exe.replace('/', '_')}.{args['u']}.crash"
+try:
+  fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0)
+except FileExistsError:  # only the first one, until openpilot has picked it up
+  sys.exit()
+os.fchown(fd, int(args["u"]), -1)
+
+with open(fd, "wb") as f:
+  f.write(f"ProblemType: Crash\nExecutablePath: {exe}\nProcCmdline: {cmdline}\nSignal: {args['s']}\nCoreDump: base64\n".encode())
+  gz = zlib.compressobj(1, wbits=31)
+  # a line for each chunk of the gzip file
+  while chunk := sys.stdin.buffer.read(1 << 20):
+    if data := gz.compress(chunk):
+      f.write(b" " + base64.b64encode(data) + b"\n")
+  f.write(b" " + base64.b64encode(gz.flush()) + b"\n")
+  # it's complete once it has these
+  os.fchmod(fd, 0o640)

@@ -1,0 +1,15 @@
+# what base_setup.sh, openpilot_dependencies.sh and install_extras.sh install on Ubuntu. ./update.sh pins them and
+# everything they depend on in packages.lock
+
+# Ubuntu Base has these
+base-files bash bzip2 coreutils dash diffutils findutils gawk glibc-locales grep gzip inetutils-hostname kmod ncurses
+pam patch perl procps-ng python3 run-parts sed shadow tar tzdata util-linux which xbps xz
+
+alsa-utils bc ca-certificates curl dnsmasq e2fsprogs file gdb git glibc-devel iproute2 iptables iputils jq less
+llvm21 lsof make openssh openssl ppp psmisc rsync rsyslog runit strace sudo tmux usbutils uv vim wget wpa_supplicant
+
+# openpilot
+clang21 glib libdrm-devel pkg-config portaudio
+
+# nice to haves
+android-tools avahi bash-completion btop hyperfine iperf iperf3 ncdu ripgrep socat stress-ng tree wavemon
