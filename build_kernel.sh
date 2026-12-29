@@ -41,33 +41,18 @@ if [ "$(cat $SRC_DIR/.agnos-source 2>/dev/null)" != "$SOURCE_ID" ]; then
   echo "$SOURCE_ID" > $SRC_DIR/.agnos-source
 fi
 
-# The camera and video drivers are the 4.9 kernel's with a patch and a few files of our own
-stock() { # stock OUTPUT_DIR PATH_IN_THE_4.9_KERNEL...: extracts the files of PATH, without their directories above it
-  local out=$1 path
-  shift
-  mkdir -p $out
-  for path in "$@"; do
-    git -C agnos-kernel-sdm845 archive "HEAD:$(dirname $path)" $(basename $path) | tar -x -C $out
-  done
+# The camera and video drivers, from the 4.9 kernel's tree. Built out of tree, see their Kbuild files
+driver() { # driver OUTPUT_DIR DRIVER UAPI_HEADER...
+  local out=$1 src=agnos-kernel-sdm845/drivers/media/platform/msm/$2
+  shift 2
+  rm -rf $out
+  mkdir -p $out/uapi
+  cp -a $src/. $out
+  tar -c -C agnos-kernel-sdm845/include/uapi "$@" | tar -x -C $out/uapi
 }
-port() { # port OUTPUT_DIR kernel/DRIVER
-  git -C $1 init -q
-  git -C $1 add -Af  # so that git diff in there is the patch
-  git -C $1 apply --whitespace=nowarn $DIR/$2/$(basename $2).patch
-  cp -a $2/. $1
-}
-
-rm -rf $SPECTRA_DIR $VIDC_DIR
-stock $SPECTRA_DIR drivers/media/platform/msm/camera
-stock $SPECTRA_DIR/uapi/media include/uapi/media/{cam_{cpas,defs,icp,isp,isp_ife,isp_vfe,req_mgr,sensor,sync},msm_camsensor_sdk}.h
-port $SPECTRA_DIR kernel/spectra
-
-VIDC=drivers/media/platform/msm/vidc
-stock $VIDC_DIR $(git -C agnos-kernel-sdm845 ls-tree --name-only HEAD $VIDC/ | grep '\.[ch]$') \
-  $VIDC/governors/{fixedpoint.h,msm_vidc_dyn_gov.c} include/media/msm_vidc.h
-mv $VIDC_DIR/msm_vidc_dyn_gov.c $VIDC_DIR/msm_vidc_bus.c
-stock $VIDC_DIR/uapi/media include/uapi/media/{msm_media_info,msm_vidc}.h
-port $VIDC_DIR kernel/vidc
+driver $SPECTRA_DIR camera media/{cam_{cpas,defs,icp,isp,isp_ife,isp_vfe,req_mgr,sensor,sync},msm_camsensor_sdk}.h
+driver $VIDC_DIR vidc media/{msm_media_info,msm_vidc}.h linux/msm_vidc_v4l2.h
+cp agnos-kernel-sdm845/include/media/msm_vidc.h $VIDC_DIR
 
 # Reproducible: timestamp the build with the kernel pin's commit date
 export KBUILD_BUILD_TIMESTAMP="$(git -C kernel/linux log -1 --format=%cd)"

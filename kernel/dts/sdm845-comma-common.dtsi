@@ -875,7 +875,7 @@
 
 /delete-node/ &venus_opp_table;
 
-/* kernel/vidc drives this, not mainline's venus */
+/* msm-vidc drives this, not mainline's venus */
 &venus {
 	compatible = "qcom,sdm845-msm-vidc";
 	firmware-name = "venus.mdt";

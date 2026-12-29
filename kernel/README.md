@@ -7,13 +7,10 @@ boot image format are those used by the rest of AGNOS.
 ## Layout
 
 - `linux`: the linux-stable v7.3.11 tag, unmodified.
-- `spectra` and `vidc`: the Spectra camera driver, and the msm_vidc video encoder
-  and decoder driver. They are the ones of the 4.9 kernel in
-  `../agnos-kernel-sdm845`, each with a patch and a few files of its own, and
-  built as out-of-tree modules. To change one, edit it in `build/` after a build
-  and save the patch before the next one, which starts over:
-  `git -C build/vidc diff > kernel/vidc/vidc.patch`, or
-  `git -C build/spectra-camera diff > kernel/spectra/spectra.patch`.
+- `../agnos-kernel-sdm845`: the Spectra camera driver, and the msm_vidc video
+  encoder and decoder driver. They are the 4.9 kernel's, ported on that repo's
+  `mainline-drivers` branch and built from there as out-of-tree modules. Each
+  has a README next to its code, in `drivers/media/platform/msm/{camera,vidc}`.
 - `patches`: `git format-patch` output, applied in order on top of `linux`.
   Each patch keeps its original author and, where one exists, links to its
   upstream submission.
