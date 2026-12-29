@@ -1,30 +1,31 @@
 #!/usr/bin/python3 -IS
-"""The kernel starts this for a crash. Writes the part of Ubuntu's apport report that openpilot's tombstoned uses"""
+# Void has no apport. The kernel pipes core dumps to this (see kernel.core_pattern), and it writes the same report,
+# /var/crash/<executable>.<uid>.crash, for openpilot's tombstoned
 import base64
 import os
-import re
+import struct
 import sys
+import time
 import zlib
 
-args = dict(re.findall(r"-(\w)(\S*)", " ".join(sys.argv[1:sys.argv.index("--")])))
-exe = os.readlink(f"/proc/{args['P']}/exe")
-with open(f"/proc/{args['P']}/cmdline", "rb") as f:
-  cmdline = f.read().replace(b"\0", b" ").decode(errors="replace").replace("\n", " ").strip()
+args = {a[1]: a[2:] for a in sys.argv[1:] if a[0] == "-" and a != "--"}
+exe = sys.argv[-1].replace("!", "/")
+with open(f"/proc/{args['P']}/cmdline") as f:
+  cmdline = f.read().replace("\0", " ").strip()
 
 path = f"/var/crash/{exe.replace('/', '_')}.{args['u']}.crash"
-try:
-  fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0)
-except FileExistsError:  # only the first one, until openpilot has picked it up
-  sys.exit()
-os.fchown(fd, int(args["u"]), -1)
-
-with open(fd, "wb") as f:
-  f.write(f"ProblemType: Crash\nExecutablePath: {exe}\nProcCmdline: {cmdline}\nSignal: {args['s']}\nCoreDump: base64\n".encode())
-  gz = zlib.compressobj(1, wbits=31)
-  # a line for each chunk of the gzip file
+with open(path + ".new", "wb") as f:
+  os.fchmod(f.fileno(), 0o640)
+  os.fchown(f.fileno(), int(args["u"]), int(args["g"]))
+  f.write(f"ProblemType: Crash\nDate: {time.ctime()}\nExecutablePath: {exe}\nProcCmdline: {cmdline}\nSignal: {args['s']}\n".encode())
+  # gzip, one base64 string per line. the first one is its header
+  f.write(b"CoreDump: base64\n H4sICAAAAAAC/0NvcmVEdW1wAA==\n")
+  z = zlib.compressobj(1, zlib.DEFLATED, -zlib.MAX_WBITS)
+  crc = size = 0
   while chunk := sys.stdin.buffer.read(1 << 20):
-    if data := gz.compress(chunk):
-      f.write(b" " + base64.b64encode(data) + b"\n")
-  f.write(b" " + base64.b64encode(gz.flush()) + b"\n")
-  # it's complete once it has these
-  os.fchmod(fd, 0o640)
+    crc = zlib.crc32(chunk, crc)
+    size += len(chunk)
+    if out := z.compress(chunk):
+      f.write(b" " + base64.b64encode(out) + b"\n")
+  f.write(b" " + base64.b64encode(z.flush() + struct.pack("<LL", crc, size & 0xFFFFFFFF)) + b"\n")
+os.rename(path + ".new", path)

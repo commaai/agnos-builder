@@ -7,6 +7,9 @@
 python=$(dirname "$(readlink -f /usr/local/venv/bin/python)")/../lib
 rm -r "$python"/{libpython3*,libtcl*,tcl*,tk*,itcl*,thread*} "$python"/python3.12/{ensurepip,idlelib,tkinter,turtledemo}
 
+# the sources of the locales. en_US is already made
+rm -r /usr/share/i18n
+
 # links to what wasn't installed
 find /usr/bin -xtype l -delete
 

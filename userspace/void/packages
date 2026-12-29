@@ -5,7 +5,7 @@
 base-files bash bzip2 coreutils dash diffutils findutils gawk glibc-locales grep gzip inetutils-hostname kmod ncurses
 pam patch perl procps-ng python3 run-parts sed shadow tar tzdata util-linux which xbps xz
 
-alsa-utils bc ca-certificates curl dnsmasq e2fsprogs file gdb git glibc-devel iproute2 iptables iputils jq less
+alsa-utils bc ca-certificates curl dnsmasq e2fsprogs gdb git glibc-devel iproute2 iptables iputils jq less
 llvm21 lsof make openssh openssl ppp psmisc rsync rsyslog runit strace sudo tmux usbutils uv vim wget wpa_supplicant
 
 # openpilot
