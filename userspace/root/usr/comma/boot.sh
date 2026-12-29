@@ -117,11 +117,7 @@ function mount_pstore {
   mount -t pstore -o nosuid,nodev,noexec pstore /sys/fs/pstore
 }
 
-# OTAs don't write these, so both slots use slot a's copy
-function mount_dsp {
-  mount_part dsp_a /dsp -o ro
-}
-
+# OTAs don't write this, so both slots use slot a's copy
 function mount_firmware {
   mount_part modem_a /firmware -o ro
 }
@@ -177,7 +173,7 @@ function mount_home {
 
 # wait_subsys <name>
 # a subsystem is up once the kernel marks it ONLINE, after its firmware is running and has
-# reported in. subsystem_get() finishes in a kernel worker, so the boot_*dsp writes return before that
+# reported in. subsystem_get() finishes in a kernel worker, so the boot_adsp write returns before that
 function wait_subsys {
   local d
   for d in /sys/bus/msm_subsys/devices/subsys*; do
@@ -192,12 +188,6 @@ function start_venus {
   wait_for $VIDEO_TIMEOUT [ -e /dev/video33 ]
   # opening the node boots the venus encoder
   : < /dev/video33
-}
-
-function start_cdsp {
-  wait_mount /firmware
-  echo 1 > /sys/kernel/boot_cdsp/boot
-  wait_subsys cdsp
 }
 
 function sound_card_ready {
@@ -416,7 +406,6 @@ function setup_gpios {
 run_init mount_dev
 run_init mount_debugfs
 run_init mount_pstore
-run_init mount_dsp
 run_init mount_firmware
 run_init mount_persist
 run_init mount_data
@@ -425,7 +414,6 @@ run_init mount_tmp
 run_init mount_var
 run_init mount_home
 run_init start_venus
-run_init start_cdsp
 run_init start_sound
 run_init set_firmware_timeout
 run_init set_memory_limits
