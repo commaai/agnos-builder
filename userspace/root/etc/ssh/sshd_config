@@ -46,6 +46,9 @@ ChallengeResponseAuthentication no
 # Change to no to disable tunnelled clear text passwords
 PasswordAuthentication no
 
+# Everyone who uses comma's SSH proxy comes from 127.0.0.1, and a few failed logins would block them all
+PerSourcePenalties no
+
 # Kerberos options
 #KerberosAuthentication no
 #KerberosGetAFSToken no

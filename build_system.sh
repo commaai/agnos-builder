@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -eo pipefail
 
-UBUNTU_BASE_URL="https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/"
-UBUNTU_FILE="ubuntu-base-24.04.3-base-arm64.tar.gz"
-UBUNTU_FILE_CHECKSUM="7b2dced6dd56ad5e4a813fa25c8de307b655fdabc6ea9213175a92c48dabb048"
+UBUNTU_BASE_URL="https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release/"
+UBUNTU_FILE="ubuntu-base-26.04.1-base-arm64.tar.gz"
+UBUNTU_FILE_CHECKSUM="5a1906794ced63a71a8119c3f211ef5f0bbe0a243001b4bbd41fdf80c5b219fd"
 
 # Make sure we're in the correct spot
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
