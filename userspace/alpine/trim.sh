@@ -14,6 +14,6 @@ find /usr/local/venv -path '*.libs/libgcc_s-*' -exec ln -sf /usr/lib/libgcc_s.so
 find /usr/lib -name '*.a' -exec llvm-strip --strip-debug {} +
 rm /usr/lib/python3.12/config-3.12-aarch64-linux-musl/libpython3.12.a
 # Ubuntu's Python doesn't have these either. And gdb's instruction set simulator
-rm -r /usr/lib/python3.12/{ensurepip,idlelib,lib2to3,test,turtledemo} /usr/bin/run
+rm -r /usr/lib/python3.12/{ensurepip,lib2to3,test,turtledemo} /usr/bin/run
 
 rm -rf /usr/share/{info,doc,man,gtk-doc,icons}/* /usr/share/vim/vim*/lang /root/.cache
