@@ -27,18 +27,15 @@ git lfs pull
 
 ### Building
 
-1. (Optional) Because AGNOS currently packages dependencies that [openpilot](https://github.com/commaai/openpilot) uses, run `./sync_openpilot_dependencies.sh` to update them.
-
-2. (Optional) The setup, reset, and updater UIs are Python [zipapps](https://docs.python.org/3/library/zipapp.html) built from openpilot using `tools/release/pack.py`. To rebuild them, run from the [openpilot](https://github.com/commaai/openpilot) repo:
+1. (Optional) The setup and reset UIs are built from [openpilot](https://github.com/commaai/openpilot), on an arm64 machine:
 
     ```
     cd /path/to/openpilot
-    python tools/release/pack.py -o /path/to/agnos-builder/userspace/root/usr/comma/setup openpilot.system.ui.setup
-    python tools/release/pack.py -o /path/to/agnos-builder/userspace/root/usr/comma/reset openpilot.system.ui.reset
-    python tools/release/pack.py -o /path/to/agnos-builder/userspace/root/usr/comma/updater openpilot.system.ui.updater
+    tools/release/pack.sh /tmp/apps
+    tar -C /tmp/apps -cJf /path/to/agnos-builder/userspace/root/usr/comma/agnos-apps.tar.xz agnos-apps
     ```
 
-3. Build the kernel and system images:
+2. Build the kernel and system images:
 
     ```
     ./build_kernel.sh

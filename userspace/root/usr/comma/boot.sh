@@ -126,6 +126,17 @@ function mount_persist {
   mount_part persist /persist -o ro,nosuid,nodev,noexec
 }
 
+function mount_openpilot {
+  local dev offset
+  dev=$(findmnt -n -o SOURCE /)
+  offset=$(dumpe2fs -h "$dev" 2>/dev/null | awk '/^Block count:/ {n=$3} /^Block size:/ {printf "%d", n*$3}')
+  if [ -z "$(blkid -p -O "$offset" -s TYPE -o value "$dev")" ]; then
+    echo "no openpilot in this slot"
+    return 0
+  fi
+  mount -t ext4 -o "ro,loop,offset=$offset" "$dev" /app
+}
+
 function mount_data {
   mount_part userdata /data -o discard,noatime,nodiratime,nosuid,nodev
   # first, so comma.sh can still clean up /data if something below fails
@@ -214,7 +225,7 @@ function start_sound {
   fi
 
   # mici has no amp config, and starting Python to find that out is most of this job
-  grep -q mici /sys/firmware/devicetree/base/model || /usr/local/venv/bin/python /usr/comma/sound/amplifier.py || ret=1
+  grep -q mici /sys/firmware/devicetree/base/model || /usr/bin/python3 /usr/comma/sound/amplifier.py || ret=1
 
   # sound is ready, let clients in. opening a PCM before the ADSP is up floods the console with errors
   wait_subsys adsp
@@ -308,6 +319,10 @@ function setup_devices {
     ret=1
   fi
 
+  # updates can have any partition that's in both slots. these are on the same LUNs as the ones above
+  local slots
+  mapfile -t slots < <(grep -HE '^PARTNAME=.*_[ab]$' /sys/class/block/sd*/uevent)
+
   # on purpose, a device that shows up after this doesn't get its permissions, unless it's hotpluggable.
   # see "no late handling" at the top
   chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0 /dev/dri/{card,controlD,renderD}*
@@ -341,7 +356,7 @@ function setup_devices {
   mkdir -p /dev/disk/by-partlabel /dev/input/by-path /dev/v4l/by-path
 
   local line path dev name
-  for line in "${found[@]}"; do
+  for line in "${found[@]}" "${slots[@]}"; do
     IFS== read -r path name <<< "$line"
     dev=${path%/uevent:PARTNAME}
     dev=${dev##*/}
@@ -409,6 +424,7 @@ run_init mount_debugfs
 run_init mount_pstore
 run_init mount_firmware
 run_init mount_persist
+run_init mount_openpilot
 run_init mount_data
 run_init mount_cache
 run_init mount_tmp

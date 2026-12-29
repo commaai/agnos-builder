@@ -4,8 +4,9 @@ source /etc/profile
 
 SETUP="/usr/comma/setup"
 RESET="/usr/comma/reset"
-CONTINUE="/data/continue.sh"
+OPENPILOT="/app/launch_openpilot.sh"
 INSTALLER="/tmp/installer"
+INSTALLER_ERROR="/tmp/installer_error"
 RESET_TRIGGER="/data/__system_reset__"
 
 echo "waiting for magic"
@@ -24,7 +25,7 @@ fi
 
 handle_setup_keys () {
   # install default SSH key while still in setup
-  if [[ ! -s /data/params/d/GithubSshKeys && ! -e /data/continue.sh ]]; then
+  if [[ ! -s /data/params/d/GithubSshKeys && ! -x $OPENPILOT ]]; then
     if [ ! -e /data/params/d ]; then
       mkdir -p /data/params/d_tmp
       ln -s /data/params/d_tmp /data/params/d
@@ -35,7 +36,7 @@ handle_setup_keys () {
     # a power cut can leave these empty. GithubSshKeys goes last and is checked above, so that redoes them next boot
     sync /data/params/d/AdbEnabled /data/params/d/SshEnabled
     cp /usr/comma/setup_keys /data/params/d/GithubSshKeys
-  elif [[ -e /data/params/d/GithubSshKeys && -e /data/continue.sh ]]; then
+  elif [[ -e /data/params/d/GithubSshKeys && -x $OPENPILOT ]]; then
     if cmp -s /data/params/d/GithubSshKeys /usr/comma/setup_keys; then
       rm /data/params/d/AdbEnabled
       rm /data/params/d/SshEnabled
@@ -66,44 +67,27 @@ ln -s /data/tmp/vscode-server ~/.vscode-server
 ln -s /data/tmp/vscode-server ~/.cursor-server
 ln -s /data/tmp/vscode-server ~/.windsurf-server
 
+handle_setup_keys
+
+# there's none before setup, or after a factory reset
+if [ -x "$OPENPILOT" ]; then
+  exec "$OPENPILOT"
+fi
+
+# setup downloads an installer. that puts openpilot in the other slot and makes it the active one
+sudo abctl --set_success
 while true; do
-  # a power cut right after the install can leave it empty
-  if [ ! -s $CONTINUE ]; then
-    rm -f $CONTINUE
+  rm -f "$INSTALLER"
+  "$SETUP"
+  if [ -x "$INSTALLER" ]; then
+    rm -f "$INSTALLER_ERROR"
+    if "$INSTALLER"; then
+      sync
+      sudo reboot
+      sleep infinity
+    fi
+    # setup shows this
+    [ -s "$INSTALLER_ERROR" ] || echo "The installer failed" > "$INSTALLER_ERROR"
   fi
-
-  handle_setup_keys
-
-  if [ -f $CONTINUE ]; then
-    exec "$CONTINUE"
-  fi
-
-  # cleanup installers from previous runs
-  rm -f $INSTALLER
-
-  # run setup first, it only needs the screen. the rest can happen while it starts
-  "$SETUP" &
-  setup_pid=$!
-  pkill -f $INSTALLER
-  sudo abctl --set_success
-
-  echo "waiting for installer"
-  while [ ! -f $INSTALLER ] && ps -p $setup_pid > /dev/null; do
-    sleep 0.1
-  done
-
-  if [ ! -f $INSTALLER ]; then
-    echo "setup ended without an installer, starting it again"
-    sleep 1  # don't spin if it crashes right away
-    continue
-  fi
-
-  # run installer and wait for continue.sh
-  chmod +x $INSTALLER
-  $INSTALLER &
-  echo "running installer"
-  while [ ! -f $CONTINUE ] && ps -p $! > /dev/null; do
-    sleep 0.1
-  done
-  pkill -f "$SETUP"
+  sleep 1
 done

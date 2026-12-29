@@ -184,7 +184,7 @@ function before_oneshots {
   [ ! -e /sys/firmware/devicetree/base/soc/spi@880000/can@1 ] || /usr/comma/ultimate_provisioning.sh |& logger -t ultimate_provisioning
 }
 
-PYTHON="/usr/local/venv/bin/python -u"
+PYTHON="/usr/bin/python3 -u"
 
 run_service background root rsyslog rsyslogd -n -i NONE
 run_service app comma magic $PYTHON /usr/comma/magic.py
