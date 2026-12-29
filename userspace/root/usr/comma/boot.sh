@@ -353,7 +353,7 @@ function setup_devices {
   done
 
   # the touchscreen and cameras can enumerate in any order
-  path=$(ls -d /sys/devices/platform/soc/894000.i2c/i2c-*/*/input/input*/event*)
+  path=$(ls -d /sys/bus/platform/devices/894000.i2c/i2c-*/*/input/input*/event*)
   ln -sf "../${path##*/}" /dev/input/by-path/platform-894000.i2c-event
   path=$(ls -d /sys/devices/platform/soc/soc:qcom,cam-req-mgr/video4linux/video*)
   ln -sf "../../${path##*/}" /dev/v4l/by-path/platform-soc:qcom_cam-req-mgr-video-index0
