@@ -166,7 +166,7 @@ function after_lte { timeout 5 /usr/comma/lte/lte.sh stop; }
 function after_timesync { [ "$CODE" != 0 ] || sv down timesync; }
 
 function before_power_drop_monitor {
-  grep -q -E "tici|tizi" /sys/firmware/devicetree/base/model || exec sv down power_drop_monitor
+  grep -q tizi /sys/firmware/devicetree/base/model || exec sv down power_drop_monitor
 }
 
 # once per boot, but nothing waits for it. the rest is in boot.sh
