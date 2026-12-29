@@ -1,0 +1,827 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Adeeb Shihadeh <adeeb@comma.ai>
+Date: Mon, 28 Dec 2026 16:48:53 -0800
+Subject: [PATCH] media: qcom: add a driver for the SDM845's display rotator
+
+The panels are mounted sideways, and the display controller can't scan out
+turned by 90 degrees. The rotator next to it can turn each frame. On the
+comma four that takes 0.3 ms, and showing a frame costs a small core 0.4 ms
+instead of 1.7 ms.
+---
+ drivers/media/platform/qcom/Kconfig       |  12 +
+ drivers/media/platform/qcom/Makefile      |   1 +
+ drivers/media/platform/qcom/sde_rotator.c | 776 ++++++++++++++++++++++
+ 3 files changed, 789 insertions(+)
+ create mode 100644 drivers/media/platform/qcom/sde_rotator.c
+
+diff --git a/drivers/media/platform/qcom/Kconfig b/drivers/media/platform/qcom/Kconfig
+index 4f4d3a6..b901c17 100644
+--- a/drivers/media/platform/qcom/Kconfig
++++ b/drivers/media/platform/qcom/Kconfig
+@@ -5,3 +5,15 @@ comment "Qualcomm media platform drivers"
+ source "drivers/media/platform/qcom/camss/Kconfig"
+ source "drivers/media/platform/qcom/iris/Kconfig"
+ source "drivers/media/platform/qcom/venus/Kconfig"
++
++config VIDEO_QCOM_SDE_ROTATOR
++	bool "Qualcomm SDM845 display rotator driver"
++	depends on V4L_MEM2MEM_DRIVERS
++	depends on VIDEO_DEV=y
++	depends on ARCH_QCOM || COMPILE_TEST
++	depends on PM && PM_OPP && INTERCONNECT
++	select VIDEOBUF2_DMA_CONTIG
++	select V4L2_MEM2MEM_DEV
++	help
++	  V4L2 mem2mem driver for the offline rotator in the display subsystem
++	  of the SDM845. It turns and flips RGBA frames.
+diff --git a/drivers/media/platform/qcom/Makefile b/drivers/media/platform/qcom/Makefile
+index ea2221a..064b9bf 100644
+--- a/drivers/media/platform/qcom/Makefile
++++ b/drivers/media/platform/qcom/Makefile
+@@ -2,3 +2,4 @@
+ obj-y += camss/
+ obj-y += iris/
+ obj-y += venus/
++obj-$(CONFIG_VIDEO_QCOM_SDE_ROTATOR) += sde_rotator.o
+diff --git a/drivers/media/platform/qcom/sde_rotator.c b/drivers/media/platform/qcom/sde_rotator.c
+new file mode 100644
+index 0000000..5d6991b
+--- /dev/null
++++ b/drivers/media/platform/qcom/sde_rotator.c
+@@ -0,0 +1,776 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Offline rotator of the SDM845's display subsystem, as a V4L2 mem2mem device
++ *
++ * It copies linear RGBA frames, flipped and turned by a multiple of 90 degrees.
++ * The register programming is what the downstream sde_rotator driver does for
++ * them (sde_rotator_r3.c), without its command queue, UBWC, YUV, scaling and
++ * inline rotation.
++ *
++ * Copyright (c) 2015-2018, The Linux Foundation. All rights reserved.
++ */
++
++#include <linux/bits.h>
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/dma-mapping.h>
++#include <linux/interconnect.h>
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/irqflags.h>
++#include <linux/platform_device.h>
++#include <linux/pm_opp.h>
++#include <linux/pm_runtime.h>
++#include <linux/slab.h>
++#include <linux/workqueue.h>
++
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-device.h>
++#include <media/v4l2-event.h>
++#include <media/v4l2-ioctl.h>
++#include <media/v4l2-mem2mem.h>
++#include <media/videobuf2-dma-contig.h>
++
++#define ROT_NAME			"sde_rotator"
++
++/* the number it has on the downstream kernel */
++#define ROT_VIDEO_NR			2
++
++#define ROT_CLK_RATE			171428571
++#define ROT_PEAK_BW			6400000		/* kBps */
++#define ROT_TIMEOUT_MS			100
++#define ROT_AUTOSUSPEND_MS		100
++
++#define ROT_MIN_SIZE			16U
++#define ROT_MAX_SIZE			4096U
++#define ROT_BPP				4U
++
++/* top */
++#define ROTTOP_SW_RESET_OVERRIDE	0x828
++#define ROTTOP_INTR_EN			0x830
++#define ROTTOP_INTR_STATUS		0x834
++#define ROTTOP_INTR_CLEAR		0x838
++#define   ROT_INTR_DONE			BIT(0)
++#define ROTTOP_START_CTRL		0x840
++#define   ROT_START			BIT(0)
++#define ROTTOP_STATUS			0x844
++#define ROTTOP_OP_MODE			0x848
++#define   ROT_OP_MODE_EN		BIT(0)
++#define   ROT_OP_MODE_ROT90		BIT(1)
++#define ROTTOP_DNSC			0x84c
++
++/* source */
++#define ROT_SSPP_SRC_SIZE		0x900
++#define ROT_SSPP_SRC_XY			0x908
++#define ROT_SSPP_OUT_SIZE		0x90c
++#define ROT_SSPP_OUT_XY			0x910
++#define ROT_SSPP_SRC_ADDR(plane)	(0x914 + 4 * (plane))
++#define ROT_SSPP_SRC_YSTRIDE0		0x924
++#define ROT_SSPP_SRC_YSTRIDE1		0x928
++#define ROT_SSPP_SRC_FORMAT		0x930
++#define   ROT_SRC_FORMAT_ROT90		BIT(11)
++#define ROT_SSPP_SRC_UNPACK_PATTERN	0x934
++#define ROT_SSPP_SRC_OP_MODE		0x938
++#define   ROT_SRC_OP_MODE_FLIP_LR	BIT(13)
++#define   ROT_SRC_OP_MODE_FLIP_UD	BIT(14)
++#define   ROT_SRC_OP_MODE_PE_OVERRIDE	BIT(31)
++#define ROT_SSPP_FETCH_CONFIG		0x948
++#define   ROT_FETCH_CONFIG_RESET_VALUE	0x87
++#define   ROT_FETCH_CONFIG_BANK(bit)	((bit) << 18)
++#define ROT_SSPP_DANGER_LUT		0x960
++#define ROT_SSPP_SAFE_LUT		0x964
++#define ROT_SSPP_CREQ_LUT		0x968
++#define ROT_SSPP_SRC_ADDR_SW_STATUS	0x970
++#define ROT_SSPP_CREQ_LUT_0		0x974
++#define ROT_SSPP_CREQ_LUT_1		0x978
++#define ROT_SSPP_CDP_CNTL		0xa34
++
++/* destination */
++#define ROT_WB_DST_FORMAT		0xb00
++#define ROT_WB_DST_OP_MODE		0xb04
++#define ROT_WB_DST_PACK_PATTERN		0xb08
++#define ROT_WB_DST_ADDR(plane)		(0xb0c + 4 * (plane))
++#define ROT_WB_DST_YSTRIDE0		0xb1c
++#define ROT_WB_DST_YSTRIDE1		0xb20
++#define ROT_WB_TRAFFIC_SHAPER_WR_CLIENT	0xb40
++#define ROT_WB_DST_WRITE_CONFIG		0xb48
++#define   ROT_WRITE_CONFIG_BANK(bit)	((bit) << 8)
++#define   ROT_WRITE_CONFIG_NO_PARTIAL	BIT(10)
++#define ROT_WB_OUT_SIZE			0xb74
++#define ROT_WB_DANGER_LUT		0xb84
++#define ROT_WB_SAFE_LUT			0xb88
++#define ROT_WB_SYS_CACHE_MODE		0xb94
++#define ROT_WB_CREQ_LUT_0		0xb98
++#define ROT_WB_CREQ_LUT_1		0xb9c
++#define ROT_WB_DST_ADDR_SW_STATUS	0xdb0
++#define ROT_WB_CDP_CNTL			0xdb4
++#define ROT_WB_OUT_IMG_SIZE		0xdc0
++#define ROT_WB_OUT_XY			0xdc4
++
++/* 8 bits per component, 4 bytes per pixel, tightly packed, with alpha */
++#define ROT_FORMAT_RGBA32		0x237ff
++#define ROT_PATTERN_RGBA32		0x02000103
++
++#define ROT_HIGHEST_BANK_BIT		2
++
++/* prefetch 64 addresses ahead */
++#define ROT_CDP_EN			(BIT(0) | BIT(3))
++#define ROT_SAFE_LUT			0xffff
++
++/* the rotator's bus interface. XIN 0 reads the source, XIN 1 writes the destination */
++#define VBIF_CLK_FORCE_CTRL0		0x008
++#define VBIF_WRITE_GATHER_EN		0x0ac
++#define VBIF_RD_LIM_CONF		0x0b0
++#define VBIF_WR_LIM_CONF		0x0c0
++#define VBIF_OUT_AXI_AMEMTYPE_CONF0	0x160
++#define VBIF_XIN_HALT_CTRL0		0x200
++#define VBIF_XIN_HALT_CTRL1		0x204
++#define VBIF_QOS_RP_REMAP(level)	(0x550 + 8 * (level))
++#define VBIF_QOS_LVL_REMAP(level)	(0x590 + 8 * (level))
++#define VBIF_XINS			(BIT(0) | BIT(1))
++#define VBIF_OT_LIMIT			32
++
++struct rot_dev {
++	struct device *dev;
++	void __iomem *base;
++	void __iomem *vbif;
++	int irq;
++	struct clk_bulk_data *clks;
++	int num_clks;
++	struct icc_path *icc;
++
++	struct v4l2_device v4l2_dev;
++	struct video_device vdev;
++	struct v4l2_m2m_dev *m2m_dev;
++	struct mutex lock;		/* of the video device and its queues */
++	struct delayed_work timeout;
++};
++
++struct rot_ctx {
++	struct v4l2_fh fh;
++	struct rot_dev *rot;
++	struct v4l2_ctrl_handler ctrls;
++	struct v4l2_pix_format src_fmt, dst_fmt;
++	u32 rotate;
++	bool hflip, vflip;
++};
++
++static struct rot_ctx *file_to_rot_ctx(struct file *file)
++{
++	return container_of(file_to_v4l2_fh(file), struct rot_ctx, fh);
++}
++
++static struct v4l2_pix_format *rot_get_fmt(struct rot_ctx *ctx, u32 type)
++{
++	return V4L2_TYPE_IS_OUTPUT(type) ? &ctx->src_fmt : &ctx->dst_fmt;
++}
++
++/* hardware */
++
++static void rot_start(struct rot_ctx *ctx, dma_addr_t src, dma_addr_t dst)
++{
++	const struct v4l2_pix_format *in = &ctx->src_fmt, *out = &ctx->dst_fmt;
++	void __iomem *base = ctx->rot->base;
++	u32 src_size = in->height << 16 | in->width;
++	u32 dst_size = out->height << 16 | out->width;
++	bool rot90 = ctx->rotate % 180;
++	bool rot180 = ctx->rotate >= 180;
++	u32 op_mode = ROT_SRC_OP_MODE_PE_OVERRIDE;
++	u32 write_config = ROT_WRITE_CONFIG_BANK(ROT_HIGHEST_BANK_BIT);
++	int i;
++
++	/* the flips come before the turn */
++	if (ctx->hflip != rot180)
++		op_mode |= ROT_SRC_OP_MODE_FLIP_LR;
++	if (ctx->vflip != rot180)
++		op_mode |= ROT_SRC_OP_MODE_FLIP_UD;
++	if (IS_ALIGNED(out->bytesperline, 32))
++		write_config |= ROT_WRITE_CONFIG_NO_PARTIAL;
++
++	/* started by software */
++	writel_relaxed(0, base + ROTTOP_START_CTRL);
++
++	writel_relaxed(src_size, base + ROT_SSPP_SRC_SIZE);
++	writel_relaxed(0, base + ROT_SSPP_SRC_XY);
++	writel_relaxed(src_size, base + ROT_SSPP_OUT_SIZE);
++	writel_relaxed(0, base + ROT_SSPP_OUT_XY);
++	writel_relaxed(src, base + ROT_SSPP_SRC_ADDR(0));
++	for (i = 1; i < 4; i++)
++		writel_relaxed(0, base + ROT_SSPP_SRC_ADDR(i));
++	writel_relaxed(in->bytesperline, base + ROT_SSPP_SRC_YSTRIDE0);
++	writel_relaxed(0, base + ROT_SSPP_SRC_YSTRIDE1);
++	writel_relaxed(ROT_FORMAT_RGBA32 | (rot90 ? ROT_SRC_FORMAT_ROT90 : 0),
++		       base + ROT_SSPP_SRC_FORMAT);
++	writel_relaxed(ROT_PATTERN_RGBA32, base + ROT_SSPP_SRC_UNPACK_PATTERN);
++	writel_relaxed(op_mode, base + ROT_SSPP_SRC_OP_MODE);
++	writel_relaxed(ROT_FETCH_CONFIG_RESET_VALUE |
++		       ROT_FETCH_CONFIG_BANK(ROT_HIGHEST_BANK_BIT),
++		       base + ROT_SSPP_FETCH_CONFIG);
++	writel_relaxed(0, base + ROT_SSPP_SRC_ADDR_SW_STATUS);
++	writel_relaxed(ROT_CDP_EN, base + ROT_SSPP_CDP_CNTL);
++	writel_relaxed(0, base + ROT_SSPP_CREQ_LUT);
++	writel_relaxed(0, base + ROT_SSPP_CREQ_LUT_0);
++	writel_relaxed(0, base + ROT_SSPP_CREQ_LUT_1);
++	writel_relaxed(0, base + ROT_SSPP_DANGER_LUT);
++	writel_relaxed(ROT_SAFE_LUT, base + ROT_SSPP_SAFE_LUT);
++
++	writel_relaxed(ROT_FORMAT_RGBA32, base + ROT_WB_DST_FORMAT);
++	writel_relaxed(0, base + ROT_WB_DST_OP_MODE);
++	writel_relaxed(ROT_PATTERN_RGBA32, base + ROT_WB_DST_PACK_PATTERN);
++	writel_relaxed(dst, base + ROT_WB_DST_ADDR(0));
++	for (i = 1; i < 4; i++)
++		writel_relaxed(0, base + ROT_WB_DST_ADDR(i));
++	writel_relaxed(out->bytesperline, base + ROT_WB_DST_YSTRIDE0);
++	writel_relaxed(0, base + ROT_WB_DST_YSTRIDE1);
++	writel_relaxed(dst_size, base + ROT_WB_OUT_IMG_SIZE);
++	writel_relaxed(dst_size, base + ROT_WB_OUT_SIZE);
++	writel_relaxed(0, base + ROT_WB_OUT_XY);
++	writel_relaxed(0, base + ROT_WB_DST_ADDR_SW_STATUS);
++	writel_relaxed(write_config, base + ROT_WB_DST_WRITE_CONFIG);
++	writel_relaxed(0, base + ROT_WB_SYS_CACHE_MODE);
++	writel_relaxed(0, base + ROT_WB_TRAFFIC_SHAPER_WR_CLIENT);
++	writel_relaxed(ROT_CDP_EN, base + ROT_WB_CDP_CNTL);
++	writel_relaxed(0, base + ROT_WB_CREQ_LUT_0);
++	writel_relaxed(0, base + ROT_WB_CREQ_LUT_1);
++	writel_relaxed(0, base + ROT_WB_DANGER_LUT);
++	writel_relaxed(ROT_SAFE_LUT, base + ROT_WB_SAFE_LUT);
++
++	writel_relaxed(0, base + ROTTOP_DNSC);
++	writel_relaxed(ROT_OP_MODE_EN | (rot90 ? ROT_OP_MODE_ROT90 : 0),
++		       base + ROTTOP_OP_MODE);
++	writel_relaxed(ROT_INTR_DONE, base + ROTTOP_INTR_CLEAR);
++	writel_relaxed(ROT_INTR_DONE, base + ROTTOP_INTR_EN);
++	writel(ROT_START, base + ROTTOP_START_CTRL);
++}
++
++static void rot_reset(struct rot_dev *rot)
++{
++	u32 val;
++
++	writel(1, rot->base + ROTTOP_SW_RESET_OVERRIDE);
++	readl(rot->base + ROTTOP_SW_RESET_OVERRIDE);
++	usleep_range(10000, 20000);
++	writel(0, rot->base + ROTTOP_OP_MODE);
++	writel(0, rot->base + ROTTOP_SW_RESET_OVERRIDE);
++
++	/* nothing may still go to the buffers */
++	writel(VBIF_XINS, rot->vbif + VBIF_CLK_FORCE_CTRL0);
++	writel(VBIF_XINS, rot->vbif + VBIF_XIN_HALT_CTRL0);
++	if (readl_poll_timeout(rot->vbif + VBIF_XIN_HALT_CTRL1, val,
++			       (val & VBIF_XINS) == VBIF_XINS, 100, 10000))
++		dev_err(rot->dev, "the bus interface doesn't halt: %#x\n", val);
++	writel(0, rot->vbif + VBIF_XIN_HALT_CTRL0);
++	writel(0, rot->vbif + VBIF_CLK_FORCE_CTRL0);
++
++	writel(0, rot->base + ROTTOP_INTR_EN);
++	writel(ROT_INTR_DONE, rot->base + ROTTOP_INTR_CLEAR);
++}
++
++/* jobs. the interrupt finishes a job if it can still cancel the timeout, else the timeout does */
++
++static void rot_finish(struct rot_dev *rot, enum vb2_buffer_state state)
++{
++	struct rot_ctx *ctx = v4l2_m2m_get_curr_priv(rot->m2m_dev);
++
++	pm_runtime_mark_last_busy(rot->dev);
++	pm_runtime_put_autosuspend(rot->dev);
++	v4l2_m2m_buf_done_and_job_finish(rot->m2m_dev, ctx->fh.m2m_ctx, state);
++}
++
++static void rot_device_run(void *priv)
++{
++	struct rot_ctx *ctx = priv;
++	struct rot_dev *rot = ctx->rot;
++	struct vb2_v4l2_buffer *src = v4l2_m2m_next_src_buf(ctx->fh.m2m_ctx);
++	struct vb2_v4l2_buffer *dst = v4l2_m2m_next_dst_buf(ctx->fh.m2m_ctx);
++	dma_addr_t src_addr = vb2_dma_contig_plane_dma_addr(&src->vb2_buf, 0);
++	dma_addr_t dst_addr = vb2_dma_contig_plane_dma_addr(&dst->vb2_buf, 0);
++	unsigned long flags;
++	int ret;
++
++	v4l2_m2m_buf_copy_metadata(src, dst);
++
++	ret = pm_runtime_resume_and_get(rot->dev);
++	if (ret) {
++		dev_err(rot->dev, "failed to power on: %d\n", ret);
++		v4l2_m2m_buf_done_and_job_finish(rot->m2m_dev, ctx->fh.m2m_ctx,
++						 VB2_BUF_STATE_ERROR);
++		return;
++	}
++
++	/* in one go, or the timeout could finish the job before it starts */
++	local_irq_save(flags);
++	schedule_delayed_work(&rot->timeout, msecs_to_jiffies(ROT_TIMEOUT_MS));
++	rot_start(ctx, src_addr, dst_addr);
++	local_irq_restore(flags);
++}
++
++static irqreturn_t rot_irq(int irq, void *data)
++{
++	struct rot_dev *rot = data;
++
++	if (!(readl(rot->base + ROTTOP_INTR_STATUS) & ROT_INTR_DONE))
++		return IRQ_NONE;
++
++	writel(0, rot->base + ROTTOP_INTR_EN);
++	writel(ROT_INTR_DONE, rot->base + ROTTOP_INTR_CLEAR);
++
++	if (cancel_delayed_work(&rot->timeout))
++		rot_finish(rot, VB2_BUF_STATE_DONE);
++	return IRQ_HANDLED;
++}
++
++static void rot_timeout(struct work_struct *work)
++{
++	struct rot_dev *rot = container_of(work, struct rot_dev, timeout.work);
++
++	dev_err(rot->dev, "timed out, status %#x\n", readl(rot->base + ROTTOP_STATUS));
++	rot_reset(rot);
++	synchronize_irq(rot->irq);
++	rot_finish(rot, VB2_BUF_STATE_ERROR);
++}
++
++static const struct v4l2_m2m_ops rot_m2m_ops = {
++	.device_run	= rot_device_run,
++};
++
++/* queues */
++
++static int rot_queue_setup(struct vb2_queue *vq, unsigned int *num_buffers,
++			   unsigned int *num_planes, unsigned int sizes[],
++			   struct device *alloc_devs[])
++{
++	const struct v4l2_pix_format *fmt = rot_get_fmt(vb2_get_drv_priv(vq), vq->type);
++
++	if (*num_planes)
++		return sizes[0] < fmt->sizeimage ? -EINVAL : 0;
++	*num_planes = 1;
++	sizes[0] = fmt->sizeimage;
++	return 0;
++}
++
++static int rot_buf_out_validate(struct vb2_buffer *vb)
++{
++	to_vb2_v4l2_buffer(vb)->field = V4L2_FIELD_NONE;
++	return 0;
++}
++
++static int rot_buf_prepare(struct vb2_buffer *vb)
++{
++	const struct v4l2_pix_format *fmt;
++
++	fmt = rot_get_fmt(vb2_get_drv_priv(vb->vb2_queue), vb->type);
++	if (vb2_plane_size(vb, 0) < fmt->sizeimage)
++		return -EINVAL;
++	vb2_set_plane_payload(vb, 0, fmt->sizeimage);
++	return 0;
++}
++
++static void rot_buf_queue(struct vb2_buffer *vb)
++{
++	struct rot_ctx *ctx = vb2_get_drv_priv(vb->vb2_queue);
++
++	v4l2_m2m_buf_queue(ctx->fh.m2m_ctx, to_vb2_v4l2_buffer(vb));
++}
++
++/* v4l2_m2m_streamoff() and v4l2_m2m_ctx_release() have waited for the running job */
++static void rot_stop_streaming(struct vb2_queue *vq)
++{
++	struct v4l2_m2m_ctx *m2m_ctx = ((struct rot_ctx *)vb2_get_drv_priv(vq))->fh.m2m_ctx;
++	struct vb2_v4l2_buffer *vbuf;
++
++	while ((vbuf = V4L2_TYPE_IS_OUTPUT(vq->type) ? v4l2_m2m_src_buf_remove(m2m_ctx) :
++						       v4l2_m2m_dst_buf_remove(m2m_ctx)))
++		v4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_ERROR);
++}
++
++static const struct vb2_ops rot_vb2_ops = {
++	.queue_setup		= rot_queue_setup,
++	.buf_out_validate	= rot_buf_out_validate,
++	.buf_prepare		= rot_buf_prepare,
++	.buf_queue		= rot_buf_queue,
++	.stop_streaming		= rot_stop_streaming,
++};
++
++static int rot_queue_init(void *priv, struct vb2_queue *src_vq, struct vb2_queue *dst_vq)
++{
++	struct rot_ctx *ctx = priv;
++	struct vb2_queue *queues[] = { src_vq, dst_vq };
++	int i, ret;
++
++	src_vq->type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
++	dst_vq->type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
++	for (i = 0; i < ARRAY_SIZE(queues); i++) {
++		struct vb2_queue *vq = queues[i];
++
++		vq->io_modes = VB2_MMAP | VB2_DMABUF;
++		vq->drv_priv = ctx;
++		vq->buf_struct_size = sizeof(struct v4l2_m2m_buffer);
++		vq->ops = &rot_vb2_ops;
++		vq->mem_ops = &vb2_dma_contig_memops;
++		vq->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
++		vq->lock = &ctx->rot->lock;
++		vq->dev = ctx->rot->dev;
++		ret = vb2_queue_init(vq);
++		if (ret)
++			return ret;
++	}
++	return 0;
++}
++
++/* formats. the destination has the size of the turned source, and the rows of both can be padded */
++
++static void rot_fill_fmt(struct v4l2_pix_format *fmt)
++{
++	fmt->bytesperline = clamp(ALIGN(min(fmt->bytesperline, ROT_MAX_SIZE * ROT_BPP), ROT_BPP),
++				  fmt->width * ROT_BPP, ROT_MAX_SIZE * ROT_BPP);
++	fmt->sizeimage = fmt->bytesperline * fmt->height;
++	fmt->pixelformat = V4L2_PIX_FMT_RGBA32;
++	fmt->field = V4L2_FIELD_NONE;
++	fmt->colorspace = V4L2_COLORSPACE_SRGB;
++	fmt->ycbcr_enc = V4L2_YCBCR_ENC_DEFAULT;
++	fmt->quantization = V4L2_QUANTIZATION_DEFAULT;
++	fmt->xfer_func = V4L2_XFER_FUNC_DEFAULT;
++	fmt->flags = 0;
++}
++
++static void rot_fill_dst_fmt(const struct rot_ctx *ctx, u32 rotate, struct v4l2_pix_format *fmt)
++{
++	bool rot90 = rotate % 180;
++
++	fmt->width = rot90 ? ctx->src_fmt.height : ctx->src_fmt.width;
++	fmt->height = rot90 ? ctx->src_fmt.width : ctx->src_fmt.height;
++	rot_fill_fmt(fmt);
++}
++
++static int rot_querycap(struct file *file, void *priv, struct v4l2_capability *cap)
++{
++	strscpy(cap->driver, ROT_NAME, sizeof(cap->driver));
++	strscpy(cap->card, ROT_NAME, sizeof(cap->card));
++	return 0;
++}
++
++static int rot_enum_fmt(struct file *file, void *priv, struct v4l2_fmtdesc *f)
++{
++	if (f->index)
++		return -EINVAL;
++	f->pixelformat = V4L2_PIX_FMT_RGBA32;
++	return 0;
++}
++
++static int rot_g_fmt(struct file *file, void *priv, struct v4l2_format *f)
++{
++	f->fmt.pix = *rot_get_fmt(file_to_rot_ctx(file), f->type);
++	return 0;
++}
++
++static int rot_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
++{
++	struct rot_ctx *ctx = file_to_rot_ctx(file);
++	struct v4l2_pix_format *fmt = &f->fmt.pix;
++
++	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
++		fmt->width = clamp(fmt->width, ROT_MIN_SIZE, ROT_MAX_SIZE);
++		fmt->height = clamp(fmt->height, ROT_MIN_SIZE, ROT_MAX_SIZE);
++		rot_fill_fmt(fmt);
++	} else {
++		rot_fill_dst_fmt(ctx, ctx->rotate, fmt);
++	}
++	return 0;
++}
++
++static int rot_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
++{
++	struct rot_ctx *ctx = file_to_rot_ctx(file);
++
++	/* the source's format sets the destination's */
++	if (vb2_is_busy(v4l2_m2m_get_dst_vq(ctx->fh.m2m_ctx)) ||
++	    vb2_is_busy(v4l2_m2m_get_vq(ctx->fh.m2m_ctx, f->type)))
++		return -EBUSY;
++
++	rot_try_fmt(file, priv, f);
++	*rot_get_fmt(ctx, f->type) = f->fmt.pix;
++	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
++		ctx->dst_fmt.bytesperline = 0;
++		rot_fill_dst_fmt(ctx, ctx->rotate, &ctx->dst_fmt);
++	}
++	return 0;
++}
++
++static const struct v4l2_ioctl_ops rot_ioctl_ops = {
++	.vidioc_querycap		= rot_querycap,
++	.vidioc_enum_fmt_vid_cap	= rot_enum_fmt,
++	.vidioc_g_fmt_vid_cap		= rot_g_fmt,
++	.vidioc_try_fmt_vid_cap		= rot_try_fmt,
++	.vidioc_s_fmt_vid_cap		= rot_s_fmt,
++	.vidioc_enum_fmt_vid_out	= rot_enum_fmt,
++	.vidioc_g_fmt_vid_out		= rot_g_fmt,
++	.vidioc_try_fmt_vid_out		= rot_try_fmt,
++	.vidioc_s_fmt_vid_out		= rot_s_fmt,
++	.vidioc_reqbufs			= v4l2_m2m_ioctl_reqbufs,
++	.vidioc_querybuf		= v4l2_m2m_ioctl_querybuf,
++	.vidioc_qbuf			= v4l2_m2m_ioctl_qbuf,
++	.vidioc_dqbuf			= v4l2_m2m_ioctl_dqbuf,
++	.vidioc_prepare_buf		= v4l2_m2m_ioctl_prepare_buf,
++	.vidioc_create_bufs		= v4l2_m2m_ioctl_create_bufs,
++	.vidioc_expbuf			= v4l2_m2m_ioctl_expbuf,
++	.vidioc_streamon		= v4l2_m2m_ioctl_streamon,
++	.vidioc_streamoff		= v4l2_m2m_ioctl_streamoff,
++	.vidioc_subscribe_event		= v4l2_ctrl_subscribe_event,
++	.vidioc_unsubscribe_event	= v4l2_event_unsubscribe,
++};
++
++static int rot_s_ctrl(struct v4l2_ctrl *ctrl)
++{
++	struct rot_ctx *ctx = container_of(ctrl->handler, struct rot_ctx, ctrls);
++
++	switch (ctrl->id) {
++	case V4L2_CID_HFLIP:
++		ctx->hflip = ctrl->val;
++		return 0;
++	case V4L2_CID_VFLIP:
++		ctx->vflip = ctrl->val;
++		return 0;
++	case V4L2_CID_ROTATE:
++		/* the sides of the destination swap */
++		if (ctrl->val % 180 != ctx->rotate % 180) {
++			if (vb2_is_busy(v4l2_m2m_get_dst_vq(ctx->fh.m2m_ctx)))
++				return -EBUSY;
++			ctx->dst_fmt.bytesperline = 0;
++			rot_fill_dst_fmt(ctx, ctrl->val, &ctx->dst_fmt);
++		}
++		ctx->rotate = ctrl->val;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static const struct v4l2_ctrl_ops rot_ctrl_ops = {
++	.s_ctrl = rot_s_ctrl,
++};
++
++/* files */
++
++static int rot_open(struct file *file)
++{
++	struct rot_dev *rot = video_drvdata(file);
++	struct rot_ctx *ctx;
++	int ret;
++
++	ctx = kzalloc_obj(*ctx);
++	if (!ctx)
++		return -ENOMEM;
++	ctx->rot = rot;
++	ctx->src_fmt.width = 640;
++	ctx->src_fmt.height = 480;
++	rot_fill_fmt(&ctx->src_fmt);
++	rot_fill_dst_fmt(ctx, 0, &ctx->dst_fmt);
++
++	v4l2_fh_init(&ctx->fh, video_devdata(file));
++	v4l2_ctrl_handler_init(&ctx->ctrls, 3);
++	v4l2_ctrl_new_std(&ctx->ctrls, &rot_ctrl_ops, V4L2_CID_HFLIP, 0, 1, 1, 0);
++	v4l2_ctrl_new_std(&ctx->ctrls, &rot_ctrl_ops, V4L2_CID_VFLIP, 0, 1, 1, 0);
++	v4l2_ctrl_new_std(&ctx->ctrls, &rot_ctrl_ops, V4L2_CID_ROTATE, 0, 270, 90, 0);
++	ret = ctx->ctrls.error;
++	if (ret)
++		goto err;
++	ctx->fh.ctrl_handler = &ctx->ctrls;
++
++	ctx->fh.m2m_ctx = v4l2_m2m_ctx_init(rot->m2m_dev, ctx, rot_queue_init);
++	if (IS_ERR(ctx->fh.m2m_ctx)) {
++		ret = PTR_ERR(ctx->fh.m2m_ctx);
++		goto err;
++	}
++
++	v4l2_fh_add(&ctx->fh, file);
++	return 0;
++
++err:
++	v4l2_ctrl_handler_free(&ctx->ctrls);
++	v4l2_fh_exit(&ctx->fh);
++	kfree(ctx);
++	return ret;
++}
++
++static int rot_release(struct file *file)
++{
++	struct rot_dev *rot = video_drvdata(file);
++	struct rot_ctx *ctx = file_to_rot_ctx(file);
++
++	v4l2_fh_del(&ctx->fh, file);
++	mutex_lock(&rot->lock);
++	v4l2_m2m_streamoff(file, ctx->fh.m2m_ctx, V4L2_BUF_TYPE_VIDEO_OUTPUT);
++	v4l2_m2m_streamoff(file, ctx->fh.m2m_ctx, V4L2_BUF_TYPE_VIDEO_CAPTURE);
++	/* whoever finished the last job may still be using the context */
++	synchronize_irq(rot->irq);
++	flush_work(&rot->timeout.work);
++	v4l2_m2m_ctx_release(ctx->fh.m2m_ctx);
++	mutex_unlock(&rot->lock);
++	v4l2_ctrl_handler_free(&ctx->ctrls);
++	v4l2_fh_exit(&ctx->fh);
++	kfree(ctx);
++	return 0;
++}
++
++static const struct v4l2_file_operations rot_fops = {
++	.owner		= THIS_MODULE,
++	.open		= rot_open,
++	.release	= rot_release,
++	.poll		= v4l2_m2m_fop_poll,
++	.unlocked_ioctl	= video_ioctl2,
++	.mmap		= v4l2_m2m_fop_mmap,
++};
++
++/* power. the parent, the MDSS, brings the power domain and the clock of the registers */
++
++static int rot_runtime_resume(struct device *dev)
++{
++	struct rot_dev *rot = dev_get_drvdata(dev);
++	u32 val;
++	int i, ret;
++
++	ret = icc_set_bw(rot->icc, 0, ROT_PEAK_BW);
++	if (ret)
++		return ret;
++	ret = clk_bulk_prepare_enable(rot->num_clks, rot->clks);
++	if (ret) {
++		icc_set_bw(rot->icc, 0, 0);
++		return ret;
++	}
++
++	writel(VBIF_XINS, rot->vbif + VBIF_CLK_FORCE_CTRL0);
++	val = readl(rot->vbif + VBIF_OUT_AXI_AMEMTYPE_CONF0) & ~0x77;
++	writel(val | 0x33, rot->vbif + VBIF_OUT_AXI_AMEMTYPE_CONF0);
++	val = readl(rot->vbif + VBIF_RD_LIM_CONF) & ~GENMASK(7, 0);
++	writel(val | VBIF_OT_LIMIT, rot->vbif + VBIF_RD_LIM_CONF);
++	val = readl(rot->vbif + VBIF_WR_LIM_CONF) & ~GENMASK(15, 8);
++	writel(val | VBIF_OT_LIMIT << 8, rot->vbif + VBIF_WR_LIM_CONF);
++	/* the same priority for both, at every level */
++	for (i = 0; i < 8; i++) {
++		writel(0x33, rot->vbif + VBIF_QOS_RP_REMAP(i));
++		writel(0x33, rot->vbif + VBIF_QOS_LVL_REMAP(i));
++	}
++	/* gaps between the writes may hang the bus */
++	writel(BIT(1), rot->vbif + VBIF_WRITE_GATHER_EN);
++	writel(0, rot->vbif + VBIF_CLK_FORCE_CTRL0);
++	return 0;
++}
++
++static int rot_runtime_suspend(struct device *dev)
++{
++	struct rot_dev *rot = dev_get_drvdata(dev);
++
++	clk_bulk_disable_unprepare(rot->num_clks, rot->clks);
++	icc_set_bw(rot->icc, 0, 0);
++	return 0;
++}
++
++static const struct dev_pm_ops rot_pm_ops = {
++	RUNTIME_PM_OPS(rot_runtime_suspend, rot_runtime_resume, NULL)
++};
++
++static int rot_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct rot_dev *rot;
++	struct video_device *vdev;
++	int ret;
++
++	rot = devm_kzalloc(dev, sizeof(*rot), GFP_KERNEL);
++	if (!rot)
++		return -ENOMEM;
++	rot->dev = dev;
++	platform_set_drvdata(pdev, rot);
++	mutex_init(&rot->lock);
++	INIT_DELAYED_WORK(&rot->timeout, rot_timeout);
++
++	rot->base = devm_platform_ioremap_resource_byname(pdev, "rot");
++	if (IS_ERR(rot->base))
++		return PTR_ERR(rot->base);
++	rot->vbif = devm_platform_ioremap_resource_byname(pdev, "vbif");
++	if (IS_ERR(rot->vbif))
++		return PTR_ERR(rot->vbif);
++
++	rot->icc = devm_of_icc_get(dev, NULL);
++	if (IS_ERR(rot->icc))
++		return dev_err_probe(dev, PTR_ERR(rot->icc), "failed to get the interconnect\n");
++	ret = devm_pm_opp_set_clkname(dev, "rot");
++	if (ret)
++		return ret;
++	ret = devm_pm_opp_of_add_table(dev);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to get the OPPs\n");
++	rot->num_clks = devm_clk_bulk_get_all(dev, &rot->clks);
++	if (rot->num_clks < 0)
++		return dev_err_probe(dev, rot->num_clks, "failed to get the clocks\n");
++
++	/* the registers take 32 bit addresses, and a buffer has to be in one piece */
++	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
++	if (ret)
++		return ret;
++	vb2_dma_contig_set_max_seg_size(dev, DMA_BIT_MASK(32));
++
++	rot->irq = platform_get_irq(pdev, 0);
++	if (rot->irq < 0)
++		return rot->irq;
++	ret = devm_request_irq(dev, rot->irq, rot_irq, 0, ROT_NAME, rot);
++	if (ret)
++		return ret;
++
++	pm_runtime_set_autosuspend_delay(dev, ROT_AUTOSUSPEND_MS);
++	pm_runtime_use_autosuspend(dev);
++	ret = devm_pm_runtime_enable(dev);
++	if (ret)
++		return ret;
++	ret = dev_pm_opp_set_rate(dev, ROT_CLK_RATE);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to set the clock rate\n");
++
++	ret = v4l2_device_register(dev, &rot->v4l2_dev);
++	if (ret)
++		return ret;
++	rot->m2m_dev = v4l2_m2m_init(&rot_m2m_ops);
++	if (IS_ERR(rot->m2m_dev)) {
++		ret = PTR_ERR(rot->m2m_dev);
++		goto err_v4l2;
++	}
++
++	vdev = &rot->vdev;
++	strscpy(vdev->name, ROT_NAME, sizeof(vdev->name));
++	vdev->vfl_dir = VFL_DIR_M2M;
++	vdev->fops = &rot_fops;
++	vdev->ioctl_ops = &rot_ioctl_ops;
++	vdev->release = video_device_release_empty;
++	vdev->device_caps = V4L2_CAP_VIDEO_M2M | V4L2_CAP_STREAMING;
++	vdev->lock = &rot->lock;
++	vdev->v4l2_dev = &rot->v4l2_dev;
++	video_set_drvdata(vdev, rot);
++	ret = video_register_device(vdev, VFL_TYPE_VIDEO, ROT_VIDEO_NR);
++	if (ret)
++		goto err_m2m;
++	return 0;
++
++err_m2m:
++	v4l2_m2m_release(rot->m2m_dev);
++err_v4l2:
++	v4l2_device_unregister(&rot->v4l2_dev);
++	return ret;
++}
++
++static const struct of_device_id rot_of_match[] = {
++	{ .compatible = "qcom,sdm845-mdss-rotator" },
++	{ }
++};
++
++static struct platform_driver rot_driver = {
++	.probe	= rot_probe,
++	.driver	= {
++		.name			= ROT_NAME,
++		.of_match_table		= rot_of_match,
++		.pm			= pm_ptr(&rot_pm_ops),
++		.suppress_bind_attrs	= true,
++	},
++};
++builtin_platform_driver(rot_driver);

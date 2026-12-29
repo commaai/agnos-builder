@@ -528,6 +528,28 @@
 
 &mdss {
 	status = "okay";
+
+	rotator@aea8000 {
+		compatible = "qcom,sdm845-mdss-rotator";
+		reg = <0 0x0aea8000 0 0x3000>,
+		      <0 0x0aeb8000 0 0x3000>;
+		reg-names = "rot", "vbif";
+
+		clocks = <&gcc GCC_DISP_AXI_CLK>,
+			 <&dispcc DISP_CC_MDSS_AXI_CLK>,
+			 <&dispcc DISP_CC_MDSS_ROT_CLK>;
+		clock-names = "gcc-bus", "bus", "rot";
+
+		interrupt-parent = <&mdss>;
+		interrupts = <2>;
+
+		interconnects = <&mmss_noc MASTER_ROTATOR 0 &mem_noc SLAVE_EBI1 0>;
+		iommus = <&apps_smmu 0x1090 0x0>;
+
+		/* the rotator's clock has the rates of the display controller's */
+		operating-points-v2 = <&mdp_opp_table>;
+		power-domains = <&rpmhpd SDM845_CX>;
+	};
 };
 
 &mdss_dsi0 {

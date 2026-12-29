@@ -359,8 +359,9 @@ function setup_devices {
       /sys/class/leds/led:torch_2/brightness; do
     [ -e "$attr" ] && video_attrs+=("$attr")
   done
-  chgrp video "${video_attrs[@]}"
+  chgrp video "${video_attrs[@]}" /dev/video2  # the display's rotator
   chmod 664 "${video_attrs[@]}"
+  chmod 660 /dev/video2
 
   mkdir -p /dev/disk/by-partlabel /dev/input/by-path
 

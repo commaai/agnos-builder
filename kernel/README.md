@@ -70,6 +70,15 @@ built. `build_kernel.sh` adds the driver's formats and controls to the
 installed `linux/videodev2.h` and `linux/v4l2-controls.h`, where the downstream
 kernel has them.
 
+## Display
+
+The panels are mounted sideways, and the SDM845's display controller can't turn
+the picture by 90 degrees. The rotator next to it does, as on the downstream
+kernel, and saves the CPU that work on every frame. Mainline has no driver for
+it: `patches/0045` adds a small V4L2 mem2mem one, `/dev/video2`, which takes
+standard dma-bufs. It only turns and flips RGBA frames, and doesn't have the
+downstream driver's ABI.
+
 ## USB-C
 
 The external port uses the Qualcomm gen1 Type-C TCPM backend (an upstream

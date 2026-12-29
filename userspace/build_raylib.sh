@@ -6,8 +6,7 @@ set -euo pipefail
 # with raylib.patch for the mainline display and touchscreen. Only the
 # backend's two extension modules and its static library, which openpilot's
 # installers link, are kept: the Dockerfile puts them over the PyPI wheel's and
-# the UI apps' copies, which present through the downstream kernel's ION and
-# rotator.
+# the UI apps' copies, which need the downstream kernel's ION.
 dependencies_rev=82b884ed7b53fce868ee37bb685675d58a07003f
 raylib_rev=b9dd5bb71f83ea1c3d32a7ba5a8ec9e211983679
 patch=/tmp/agnos/raylib.patch
