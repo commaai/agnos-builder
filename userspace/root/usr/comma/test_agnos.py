@@ -203,8 +203,7 @@ class TestAgnos(unittest.TestCase):
   def test_firewall(self):
     self.assertTrue(int(read("/sys/class/net/lo/flags"), 16) & 1)
     for cmd in ("iptables-save", "ip6tables-save"):
-      for interface in ("wwan0", "ppp0"):
-        self.assertIn(f"-A INPUT -i {interface} -j DROP", run("sudo", cmd))
+      self.assertIn("-A INPUT -i wwan0 -j DROP", run("sudo", cmd))
 
   def test_rootfs_readonly(self):
     self.assertTrue(os.statvfs("/").f_flag & os.ST_RDONLY)

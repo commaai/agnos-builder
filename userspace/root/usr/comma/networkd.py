@@ -249,7 +249,7 @@ def attach_filter(sock: socket.socket, mac: bytes):
 class Dhcp:
   """A DHCP client (RFC 2131) for one association. On packet sockets, since the kernel has no address to send from yet."""
   def __init__(self, iface: str, ip: str):
-    self.iface, self.metric = iface, "600" if iface == IFACE else f"10{iface[3:]}"  # eth0 before eth1, like in set_dns(). Cellular is 1000
+    self.iface, self.metric = iface, "600" if iface == IFACE else f"10{iface[3:]}"  # eth0 before eth1, like in set_dns(). Cellular is 2000
     self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM)
     self.mac = bytes.fromhex(Path(f"/sys/class/net/{iface}/address").read_text().strip().replace(":", ""))
     attach_filter(self.sock, self.mac)
