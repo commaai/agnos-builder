@@ -1,0 +1,31 @@
+#!/usr/bin/python3 -IS
+# Alpine has no apport. The kernel pipes core dumps to this (see kernel.core_pattern), and it writes the same report,
+# /var/crash/<executable>.<uid>.crash, for openpilot's tombstoned
+import base64
+import os
+import struct
+import sys
+import time
+import zlib
+
+args = {a[1]: a[2:] for a in sys.argv[1:] if a[0] == "-" and a != "--"}
+exe = sys.argv[-1].replace("!", "/")
+with open(f"/proc/{args['P']}/cmdline") as f:
+  cmdline = f.read().replace("\0", " ").strip()
+
+path = f"/var/crash/{exe.replace('/', '_')}.{args['u']}.crash"
+with open(path + ".new", "wb") as f:
+  os.fchmod(f.fileno(), 0o640)
+  os.fchown(f.fileno(), int(args["u"]), int(args["g"]))
+  f.write(f"ProblemType: Crash\nDate: {time.ctime()}\nExecutablePath: {exe}\nProcCmdline: {cmdline}\nSignal: {args['s']}\n".encode())
+  # gzip, one base64 string per line. the first one is its header
+  f.write(b"CoreDump: base64\n H4sICAAAAAAC/0NvcmVEdW1wAA==\n")
+  z = zlib.compressobj(1, zlib.DEFLATED, -zlib.MAX_WBITS)
+  crc = size = 0
+  while chunk := sys.stdin.buffer.read(1 << 20):
+    crc = zlib.crc32(chunk, crc)
+    size += len(chunk)
+    if out := z.compress(chunk):
+      f.write(b" " + base64.b64encode(out) + b"\n")
+  f.write(b" " + base64.b64encode(z.flush() + struct.pack("<LL", crc, size & 0xFFFFFFFF)) + b"\n")
+os.rename(path + ".new", path)

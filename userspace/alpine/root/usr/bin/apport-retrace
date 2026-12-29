@@ -1,0 +1,21 @@
+#!/usr/bin/python3 -IS
+# apport-retrace -s <report>: prints the stack trace of a report from /usr/share/apport/apport, for openpilot's tombstoned
+import base64
+import subprocess
+import sys
+import tempfile
+import zlib
+
+_, _, report = sys.argv
+with open(report) as f, tempfile.NamedTemporaryFile() as core:
+  for line in f:
+    if line.startswith("ExecutablePath: "):
+      exe = line.split(": ", 1)[1].strip()
+    if line.startswith("CoreDump: "):
+      break
+  z = zlib.decompressobj(zlib.MAX_WBITS | 16)
+  for line in f:
+    core.write(z.decompress(base64.b64decode(line)))
+  core.flush()
+  out = subprocess.run(["gdb", "-batch", "-nx", "-ex", "bt", exe, core.name], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=True).stdout
+  print("--- stack trace ---\n" + out[out.rindex("#0 "):])

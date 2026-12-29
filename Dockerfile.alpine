@@ -1,0 +1,130 @@
+# check=error=true
+# AGNOS on Alpine Linux: musl, and busybox for the small things. userspace/root is the same as in Dockerfile.agnos,
+# userspace/alpine has what differs.
+
+# ################## #
+# ### Package  ##### #
+# ### Compilation ## #
+# ################## #
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS alpine
+
+FROM alpine AS agnos-compiler-musl
+COPY ./userspace/alpine/build_musl.sh ./userspace/alpine/musl-stdio-write.patch /tmp/agnos/
+RUN /tmp/agnos/build_musl.sh
+
+# ADB daemon. Alpine only packages the client.
+FROM alpine AS agnos-compiler-adbd
+RUN apk add --no-cache bash build-base clang lld cmake samurai curl patch perl linux-headers bsd-compat-headers \
+    libcap-dev protobuf-dev brotli-dev lz4-dev zstd-dev
+COPY ./userspace/alpine/build_adbd.sh ./userspace/adbd-linux.patch /tmp/agnos/
+RUN /tmp/agnos/build_adbd.sh
+
+# ################## #
+# ###### Base ###### #
+# ################## #
+FROM alpine AS agnos-base
+
+ENV CC=clang CXX=clang++
+
+ARG USERNAME=comma
+
+COPY --from=agnos-compiler-musl /tmp/agnos/musl.apk /tmp/agnos/
+COPY ./userspace/alpine/base_setup.sh /tmp/agnos/
+RUN /tmp/agnos/base_setup.sh
+
+# ################### #
+# ###### AGNOS ###### #
+# ################### #
+FROM agnos-base AS agnos
+
+COPY --from=agnos-compiler-adbd /tmp/agnos/adbd /usr/comma/adbd
+COPY --from=agnos-compiler-adbd /tmp/adbd-build/packages/modules/adb/NOTICE /usr/share/doc/adbd/NOTICE
+RUN /usr/comma/adbd --version
+
+ARG XDG_DATA_HOME="/usr/local"
+
+# Install openpilot python packages
+COPY ./userspace/uv /tmp/agnos/uv
+COPY ./userspace/alpine/python_packages.sh /tmp/agnos/
+COPY ./userspace/alpine/wheels /tmp/agnos/wheels
+RUN /tmp/agnos/python_packages.sh
+
+# Root filesystem overlay, all files at their final paths.
+# tar keeps the ownership and permissions of existing directories, COPY resets them.
+# --mode=go-w makes the result independent of the umask of the checkout.
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
+RUN --mount=type=bind,source=userspace,target=/tmp/agnos/userspace \
+    for root in root alpine/root; do \
+      tar -C /tmp/agnos/userspace/$root --owner=0 --group=0 --mode=go-w -cf - . | tar -C / --no-overwrite-dir -xf -; \
+    done && \
+    rm -r /etc/apt /usr/comma/apt_{setup,teardown}.sh /usr/sbin/netplan
+# Compile the vendor Ghostty definition supplied by the root filesystem overlay.
+RUN tic -x -o /usr/share/terminfo /usr/share/terminfo/ghostty.terminfo && \
+    rm /usr/share/terminfo/ghostty.terminfo
+# The standalone apps share their Python runtime and native libraries.
+RUN tar -xJf /usr/comma/agnos-apps.tar.xz -C /usr/comma --no-same-permissions && \
+    rm /usr/comma/agnos-apps.tar.xz && \
+    for app in setup reset updater; do ln -sfn agnos-apps/$app /usr/comma/$app; done
+COPY ./userspace/root/home/$USERNAME/.config/ /root/.config
+
+RUN chown -R $USERNAME: /home/$USERNAME
+
+COPY ./output/linux-headers/include/ /usr/include/
+
+COPY ./userspace/qcom_wifi.c ./userspace/screen.c ./userspace/alpine/rsyslog_hangs.c ./userspace/power_burn/power_burn_max.c /tmp/agnos/
+RUN clang -O2 -Wall -Wextra -Werror -o /usr/comma/qcom_wifi /tmp/agnos/qcom_wifi.c && \
+    clang -O2 -Wall -Wextra -Werror -o /usr/comma/screen /tmp/agnos/screen.c && chmod u+s /usr/comma/screen && \
+    clang -O2 -Wall -Wextra -Werror -o /usr/comma/rsyslog_hangs /tmp/agnos/rsyslog_hangs.c && \
+    clang -O2 -o /home/$USERNAME/power_burn_max /tmp/agnos/power_burn_max.c && chown $USERNAME: /home/$USERNAME/power_burn_max
+
+# Promote SSH sessions, leaving the listening daemon in the background.
+RUN echo "session optional pam_exec.so /usr/comma/run_in_app_group.sh" >> /etc/pam.d/sshd
+
+COPY ./userspace/alpine/trim.sh /tmp/agnos/
+RUN /tmp/agnos/trim.sh && rm -r /tmp/agnos
+
+# Setup RO rootfs
+RUN mkdir -p /rwtmp
+RUN mkdir -p /tmptmp
+COPY ./userspace/readonly_setup.sh /tmptmp/readonly_setup.sh
+RUN /tmptmp/readonly_setup.sh && rm -rf /tmptmp
+
+# copy version file
+COPY VERSION /VERSION
+
+# ################## #
+# ##### Image ###### #
+# ################## #
+# The same as in Dockerfile.agnos
+FROM --platform=$BUILDPLATFORM ubuntu:20.04 AS agnos-image-tools
+RUN apt-get update && \
+    apt-get install -yq --no-install-recommends \
+    android-sdk-libsparse-utils \
+    e2fsprogs \
+    libcap2-bin \
+    zstd \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM agnos-image-tools AS agnos-image-build
+ARG ROOTFS_IMAGE_SIZE=2048M
+ARG GIT_HASH
+ARG BUILD_DATETIME
+# Compress the image for remote builders, where the download is the bottleneck
+ARG ZSTD
+# These files are bind mounted in containers, so they can only be set here.
+RUN --mount=type=bind,from=agnos,target=/rootfs,rw \
+    cd /rootfs && \
+    ln -sf /proc/sys/kernel/hostname etc/hostname && \
+    printf "127.0.0.1    localhost.localdomain localhost\n127.0.0.1    comma\n" > etc/hosts && \
+    ln -sf /run/networkd/resolv.conf etc/resolv.conf && \
+    ln -sf ../proc/self/mounts etc/mtab && \
+    setcap cap_net_raw+ep usr/bin/ping && \
+    printf "%s\n%s\n" "$GIT_HASH" "$BUILD_DATETIME" > BUILD && \
+    mkdir /out && \
+    mkfs.ext4 -q -d /rootfs /tmp/system.img $ROOTFS_IMAGE_SIZE && \
+    img2simg /tmp/system.img /out/system.img && \
+    rm /tmp/system.img && \
+    if [ -n "$ZSTD" ]; then zstd -q -T0 -9 --rm /out/system.img; fi
+
+FROM scratch AS agnos-image
+COPY --from=agnos-image-build /out/ /

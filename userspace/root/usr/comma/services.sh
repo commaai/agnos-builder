@@ -94,6 +94,8 @@ function before_rsyslog {
 # The probe is an empty message, rsyslog ignores those. A busy one takes and reads it in time, a hung one doesn't.
 # 0x5411 is SIOCOUTQ, what's sent and not read yet.
 function rsyslog_hangs {
+  # the same in C, for Alpine without Perl
+  if [ -x /usr/comma/rsyslog_hangs ]; then /usr/comma/rsyslog_hangs; return; fi
   perl -MSocket -MErrno -e '
     socket S, AF_UNIX, SOCK_DGRAM, 0; setsockopt S, SOL_SOCKET, SO_SNDTIMEO, pack("l!2", 10, 0);
     connect S, sockaddr_un("/dev/log") or exit 1;
@@ -150,7 +152,7 @@ function before_adbd {
 function after_adbd { [ -z "$(cat $GADGET/UDC)" ] || echo "" > $GADGET/UDC; }
 
 function before_ssh {
-  mkdir -p /data/etc/ssh /run/sshd
+  mkdir -p /data/etc/ssh /run/sshd /var/empty
   ssh-keygen -A -f /data
 }
 

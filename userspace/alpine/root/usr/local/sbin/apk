@@ -1,0 +1,10 @@
+#!/bin/bash
+# The rootfs is read-only and as small as it can be, so make it writable and grow it first. This is before the real apk
+# in root's PATH, and sudo's
+if [ -e /run/runit.stopit ] && [ $EUID = 0 ]; then
+  mount -o rw,remount /
+  trap 'mount -o ro,remount /' EXIT
+  dev=$(findmnt -n -o SOURCE /)
+  resize2fs "$dev" &> /dev/null || resize2fs "$dev"
+fi
+/usr/sbin/apk "$@"
