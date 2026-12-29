@@ -6,5 +6,3 @@ alias gcam='git commit -a -m'
 alias gst='git status'
 alias gco='git checkout'
 alias gsu='git submodule update'
-
-alias op='/app/tools/op.sh "$@"'

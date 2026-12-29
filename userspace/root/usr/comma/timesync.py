@@ -21,7 +21,7 @@ SERVERS = {
 BACKUP_SERVERS = {"194.58.200.20": "ntp.se", "2a01:3f7::1": "ntp.se"}
 BACKUP_NAMES = ("ntp.aliyun.com", "ntp.tencent.com", "time.aws.com",
                 "ntp.se", "time.google.com", "time.cloudflare.com", "time.facebook.com")
-MIN_TIME, MAX_TIME = 1767225600, 2051222400  # 2026 to 2035, where openpilot's valid dates end
+MIN_TIME, MAX_TIME = 1767225600, 2051222400  # 2026 to 2035, where the app's valid dates end
 NTP_EPOCH = 2208988800  # 1970 in seconds since 1900
 
 resolved = {}  # (name, family): address

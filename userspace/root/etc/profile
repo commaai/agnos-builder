@@ -29,10 +29,6 @@ fi
 # display setup
 export XDG_RUNTIME_DIR="/var/tmp/xdg"
 
-# python setup
-OPENPILOT_DIR="/app"
-[ -e /data/openpilot ] && OPENPILOT_DIR="/data/openpilot"  # runs instead of what's installed
-export PYTHONPATH="$OPENPILOT_DIR"
 export CC="${CC:-clang}"
 export CXX="${CXX:-clang++}"
 
@@ -40,4 +36,6 @@ export PATH="/usr/local/.cargo/bin:$PATH"
 export UV_PYTHON_INSTALL_DIR="/usr/local/uv/python"
 export UV_PYTHON_PREFERENCE=only-system
 export UV_LINK_MODE=copy
-[ -f "$OPENPILOT_DIR/.venv/bin/activate" ] && source "$OPENPILOT_DIR/.venv/bin/activate"
+
+# the app can have its own
+if [ -f /app/profile.sh ]; then source /app/profile.sh; fi

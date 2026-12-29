@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# run with openpilot stopped
+# run with the app stopped
 import fcntl
 import glob
 import os
@@ -25,7 +25,7 @@ LISTENERS = {"sshd", "avahi-daemon"}
 MAX_BOOT_TIME = 5  # seconds from kernel start to magic
 DRM_IOCTL_WAIT_VBLANK = 0xC018643A
 DRM_VBLANK_RELATIVE = 0x1
-# without openpilot, like after a factory reset
+# without the app, like after a factory reset
 NO_DATA_ENV = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
 
 
@@ -298,7 +298,7 @@ class TestAgnos(unittest.TestCase):
       self.assertTrue("Successfully setup color correction" in log, "magic didn't set the color correction")
 
   def test_python_packages(self):
-    # /usr/comma's scripts run without openpilot
+    # /usr/comma's scripts run without the app
     subprocess.run(["/usr/bin/python3", "-I", "-c", "import pyray, smbus2"], check=True)
 
   def test_standalone_apps_start(self):

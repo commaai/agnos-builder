@@ -1,5 +1,5 @@
 #!/bin/bash
-# Turns ssh and adb on and off with openpilot's params
+# Turns ssh and adb on and off with the app's params
 
 # watch <param> <service>
 # params are replaced, not written to, and their directory is a link that can move, so look at them instead of using inotify

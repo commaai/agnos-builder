@@ -4,7 +4,7 @@ source /etc/profile
 
 SETUP="/usr/comma/setup"
 RESET="/usr/comma/reset"
-OPENPILOT="/app/launch_openpilot.sh"
+APP="/app/launch.sh"
 INSTALLER="/tmp/installer"
 INSTALLER_ERROR="/tmp/installer_error"
 RESET_TRIGGER="/data/__system_reset__"
@@ -25,7 +25,7 @@ fi
 
 handle_setup_keys () {
   # install default SSH key while still in setup
-  if [[ ! -s /data/params/d/GithubSshKeys && ! -x $OPENPILOT ]]; then
+  if [[ ! -s /data/params/d/GithubSshKeys && ! -x $APP ]]; then
     if [ ! -e /data/params/d ]; then
       mkdir -p /data/params/d_tmp
       ln -s /data/params/d_tmp /data/params/d
@@ -36,7 +36,7 @@ handle_setup_keys () {
     # a power cut can leave these empty. GithubSshKeys goes last and is checked above, so that redoes them next boot
     sync /data/params/d/AdbEnabled /data/params/d/SshEnabled
     cp /usr/comma/setup_keys /data/params/d/GithubSshKeys
-  elif [[ -e /data/params/d/GithubSshKeys && -x $OPENPILOT ]]; then
+  elif [[ -e /data/params/d/GithubSshKeys && -x $APP ]]; then
     if cmp -s /data/params/d/GithubSshKeys /usr/comma/setup_keys; then
       rm /data/params/d/AdbEnabled
       rm /data/params/d/SshEnabled
@@ -70,11 +70,11 @@ ln -s /data/tmp/vscode-server ~/.windsurf-server
 handle_setup_keys
 
 # there's none before setup, or after a factory reset
-if [ -x "$OPENPILOT" ]; then
-  exec "$OPENPILOT"
+if [ -x "$APP" ]; then
+  exec "$APP"
 fi
 
-# setup downloads an installer. that puts openpilot in the other slot and makes it the active one
+# setup downloads an installer. that puts the app in the other slot and makes it the active one
 sudo abctl --set_success
 while true; do
   rm -f "$INSTALLER"

@@ -1,6 +1,6 @@
 #!/bin/bash -e
 
-echo "Installing openpilot dependencies"
+echo "Installing app dependencies"
 
 # Install necessary libs
 apt-get update

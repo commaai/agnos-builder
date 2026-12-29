@@ -35,10 +35,10 @@ ARG USERNAME=comma
 
 # Base system setup
 RUN echo "resolvconf resolvconf/linkify-resolvconf boolean false" | debconf-set-selections
-COPY ./userspace/base_setup.sh ./userspace/openpilot_dependencies.sh /tmp/agnos/
+COPY ./userspace/base_setup.sh ./userspace/app_dependencies.sh /tmp/agnos/
 RUN /tmp/agnos/base_setup.sh
 
-# openpilot brings its own Python packages, see openpilot/system/updated/build.sh. These are what /usr/comma uses
+# The app brings its own Python packages. These are what /usr/comma uses
 RUN curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/bin UV_NO_MODIFY_PATH=1 sh && \
     uv pip install --system --break-system-packages --no-cache --no-deps smbus2==0.6.1 comma-deps-raylib==6.0.0.1.post122
 
@@ -149,7 +149,7 @@ RUN apt-get update && \
     && rm -rf /var/lib/apt/lists/*
 
 FROM agnos-image-tools AS agnos-image-build
-# openpilot starts where this ends, and gets the rest of the 11.6G partition. It's found with the size in the ext4
+# The app starts where this ends, and gets the rest of the 11.6G partition. It's found with the size in the ext4
 # header, so any release can change this, but nothing can resize it on the device.
 ARG ROOTFS_IMAGE_SIZE=2048M
 ARG GIT_HASH
