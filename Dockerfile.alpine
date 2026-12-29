@@ -9,7 +9,7 @@
 FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS alpine
 
 FROM alpine AS agnos-compiler-musl
-COPY ./userspace/alpine/build_musl.sh ./userspace/alpine/musl-stdio-write.patch /tmp/agnos/
+COPY ./userspace/alpine/build_musl.sh ./userspace/alpine/musl-*.patch /tmp/agnos/
 RUN /tmp/agnos/build_musl.sh
 
 # ADB daemon. Alpine only packages the client.

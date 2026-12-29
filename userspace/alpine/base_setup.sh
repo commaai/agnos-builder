@@ -149,4 +149,6 @@ ln -sf bash /bin/sh
 for tool in /usr/lib/llvm20/bin/*; do ln -sf "$tool" "/usr/local/bin/$(basename "$tool")"; done
 ln -sf clang /usr/local/bin/cc
 ln -sf clang++ /usr/local/bin/c++
+# musl's threads have 128 KB of stack, give what's built on the device the 8 MB it has with glibc
+echo '-Wl,-z,stack-size=8388608' >> /etc/clang20/aarch64-alpine-linux-musl.cfg
 ln -s libgcc_s.so.1 /usr/lib/libgcc_s.so  # for linking, it's in the gcc package
