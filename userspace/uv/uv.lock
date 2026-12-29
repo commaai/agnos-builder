@@ -1,6 +1,10 @@
 version = 1
 revision = 5
 requires-python = ">=3.12.3, <3.13"
+resolution-markers = [
+    "platform_machine == 'aarch64'",
+    "platform_machine != 'aarch64'",
+]
 
 [manifest]
 overrides = [{ name = "opendbc", git = "https://github.com/commaai/openpilot.git?subdirectory=opendbc_repo&rev=master" }]
@@ -760,7 +764,7 @@ wheels = [
 [[package]]
 name = "msgq-ipc"
 version = "1.1"
-source = { git = "https://github.com/commaai/openpilot.git?subdirectory=msgq_repo&rev=master#44532dedd02f240f4847a0ba432f56d3fab2e10a" }
+source = { git = "https://github.com/commaai/openpilot.git?subdirectory=msgq_repo&rev=master#7853f12bab3f215011f4abbe5b62294aee959e83" }
 
 [package.optional-dependencies]
 build = [
@@ -799,7 +803,7 @@ wheels = [
 [[package]]
 name = "opendbc"
 version = "0.3.1"
-source = { git = "https://github.com/commaai/openpilot.git?subdirectory=opendbc_repo&rev=master#44532dedd02f240f4847a0ba432f56d3fab2e10a" }
+source = { git = "https://github.com/commaai/openpilot.git?subdirectory=opendbc_repo&rev=master#7853f12bab3f215011f4abbe5b62294aee959e83" }
 dependencies = [
     { name = "numpy" },
     { name = "pycapnp" },
@@ -810,7 +814,7 @@ dependencies = [
 [[package]]
 name = "openpilot"
 version = "0.1.0"
-source = { git = "https://github.com/commaai/openpilot.git?rev=master#44532dedd02f240f4847a0ba432f56d3fab2e10a" }
+source = { git = "https://github.com/commaai/openpilot.git?rev=master#7853f12bab3f215011f4abbe5b62294aee959e83" }
 dependencies = [
     { name = "comma-deps-acados" },
     { name = "comma-deps-capnproto" },
@@ -841,6 +845,7 @@ submodules = [
     { name = "rednose" },
     { name = "teleoprtc" },
     { name = "tinygrad" },
+    { name = "tinygrad", extra = ["mesa"], marker = "platform_machine == 'aarch64'" },
 ]
 testing = [
     { name = "codespell" },
@@ -869,7 +874,7 @@ wheels = [
 [[package]]
 name = "pandacan"
 version = "0.0.10"
-source = { git = "https://github.com/commaai/openpilot.git?subdirectory=panda&rev=master#44532dedd02f240f4847a0ba432f56d3fab2e10a" }
+source = { git = "https://github.com/commaai/openpilot.git?subdirectory=panda&rev=master#7853f12bab3f215011f4abbe5b62294aee959e83" }
 dependencies = [
     { name = "libusb-package" },
     { name = "libusb1" },
@@ -1135,7 +1140,7 @@ wheels = [
 [[package]]
 name = "rednose"
 version = "0.0.1"
-source = { git = "https://github.com/commaai/openpilot.git?subdirectory=rednose_repo&rev=master#44532dedd02f240f4847a0ba432f56d3fab2e10a" }
+source = { git = "https://github.com/commaai/openpilot.git?subdirectory=rednose_repo&rev=master#7853f12bab3f215011f4abbe5b62294aee959e83" }
 dependencies = [
     { name = "cffi" },
     { name = "comma-deps-eigen" },
@@ -1287,7 +1292,7 @@ wheels = [
 [[package]]
 name = "teleoprtc"
 version = "1.0.1"
-source = { git = "https://github.com/commaai/openpilot.git?subdirectory=teleoprtc_repo&rev=master#44532dedd02f240f4847a0ba432f56d3fab2e10a" }
+source = { git = "https://github.com/commaai/openpilot.git?subdirectory=teleoprtc_repo&rev=master#7853f12bab3f215011f4abbe5b62294aee959e83" }
 dependencies = [
     { name = "libdatachannel-py" },
 ]
@@ -1295,7 +1300,12 @@ dependencies = [
 [[package]]
 name = "tinygrad"
 version = "0.14.0"
-source = { git = "https://github.com/commaai/openpilot.git?subdirectory=tinygrad_repo&rev=master#44532dedd02f240f4847a0ba432f56d3fab2e10a" }
+source = { git = "https://github.com/commaai/openpilot.git?subdirectory=tinygrad_repo&rev=master#7853f12bab3f215011f4abbe5b62294aee959e83" }
+
+[package.optional-dependencies]
+mesa = [
+    { name = "tinymesa" },
+]
 
 [[package]]
 name = "tinymesa"
