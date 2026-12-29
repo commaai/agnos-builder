@@ -10,6 +10,7 @@ name = "agnos"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "comma-deps-fastcapnp" },
     { name = "comma-deps-git-lfs" },
     { name = "comma-deps-raylib" },
     { name = "evdev" },
@@ -30,6 +31,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "comma-deps-fastcapnp" },
     { name = "comma-deps-git-lfs" },
     { name = "comma-deps-raylib" },
     { name = "evdev" },
@@ -226,6 +228,16 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/d1/12/a9f2812c55e3b1528843f366a8dbac5f29bf4e06812478a512ba3d4d8558/comma_deps_eigen-3.4.0.post105-py3-none-macosx_11_0_arm64.whl", hash = "sha256:cbf0dc5f4392d869cafcf7deea99423c93822d3f406027594ea0d45b07317788", size = 2272670, upload-time = "2026-11-01T04:47:53.464Z" },
     { url = "https://files.pythonhosted.org/packages/83/31/9ca3526599490c329e9de8891dc43b9a462100e61359934546f6c7ec17c7/comma_deps_eigen-3.4.0.post105-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:2d35d59a31b605359fc4de57a07670722770f4a3d484cfc8aaa18ae24bd72467", size = 2272675, upload-time = "2026-11-01T04:47:57.303Z" },
     { url = "https://files.pythonhosted.org/packages/dc/47/1b79989679dd6dd0d0a06d4338498b718907d5e9d2e16648fc1f86a0c820/comma_deps_eigen-3.4.0.post105-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:a041dd91514adba17c806361c3e850db31d34e4e749403fc00616c348b5b00fb", size = 2272676, upload-time = "2026-11-01T04:48:01.313Z" },
+]
+
+[[package]]
+name = "comma-deps-fastcapnp"
+version = "0.1.0.post123"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b3/16/374869e6e1c9855f5d6f9f57172ea1a9ce5a2958402e96c97da8de03cddc/comma_deps_fastcapnp-0.1.0.post123-cp312.cp313.cp314.cp315-cp312.cp313.cp314.cp315-macosx_11_0_arm64.whl", hash = "sha256:b4cd6aebaaf384803def2c8d984fcb77bc340d68b692e5ad0af1243ec6c73222", size = 493932, upload-time = "2026-12-29T03:12:44.064Z" },
+    { url = "https://files.pythonhosted.org/packages/02/da/1f559161a962be6f0c1b9c2806842359302d6aa2471083738b0a0160e155/comma_deps_fastcapnp-0.1.0.post123-cp312.cp313.cp314.cp315-cp312.cp313.cp314.cp315-manylinux_2_28_aarch64.whl", hash = "sha256:a8d4b8ff5bb70a2877160c1db1927a2036e4818fb4abbebe4ac283601c569831", size = 769783, upload-time = "2026-12-29T03:12:47.861Z" },
+    { url = "https://files.pythonhosted.org/packages/2a/d5/fae8aa79e55a9c1151279a7d068d0de3af04bc2b5ae90dee2bfeb674f0d3/comma_deps_fastcapnp-0.1.0.post123-cp312.cp313.cp314.cp315-cp312.cp313.cp314.cp315-manylinux_2_28_x86_64.whl", hash = "sha256:8d3fc0a7068662f8b3c1ddaf8a3f0213e470ad2f2f421de0d1b37a4c8f7844b3", size = 798734, upload-time = "2026-12-29T03:12:51.541Z" },
 ]
 
 [[package]]
