@@ -2,7 +2,7 @@
 # everything they depend on in packages.lock
 
 # Ubuntu Base has these
-base-files bash bzip2 coreutils dash diffutils findutils gawk glibc-locales grep gzip inetutils-hostname kmod ncurses
+base-files bash bzip2 coreutils dash diffutils findutils gawk glibc-locales grep gzip iana-etc inetutils-hostname kmod ncurses
 pam patch perl procps-ng python3 run-parts sed shadow tar tzdata util-linux which xbps xz
 
 alsa-utils bc ca-certificates curl dnsmasq e2fsprogs gdb git glibc-devel iproute2 iptables iputils jq less

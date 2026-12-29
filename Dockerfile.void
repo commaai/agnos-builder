@@ -79,7 +79,7 @@ RUN /usr/comma/adbd --version
 RUN --mount=type=bind,source=userspace,target=/tmp/agnos/userspace \
     set -o pipefail && \
     for root in root void/root; do \
-      tar -C /tmp/agnos/userspace/$root --exclude=./etc/apt --exclude=./usr/lib64 --exclude=./usr/sbin/netplan \
+      tar -C /tmp/agnos/userspace/$root --exclude=./etc/apt --exclude=./usr/lib64 --exclude=./usr/sbin/netplan --exclude=./usr/comma/apt_\* \
         --owner=0 --group=0 --mode=go-w -cf - . | \
         tar -C / --no-overwrite-dir --keep-directory-symlink -xf - || exit 1; \
     done

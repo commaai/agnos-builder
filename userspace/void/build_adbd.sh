@@ -4,7 +4,7 @@
 src=/tmp/adbd-build
 mkdir -p $src/boringssl
 cd $src
-fetch() { curl -fsSL "https://deb.debian.org/debian/pool/main/a/$2" -o "$3"; echo "$1  $3" | sha256sum -c; }
+fetch() { curl -fsSL "https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/a/$2" -o "$3"; echo "$1  $3" | sha256sum -c; }
 ssl=android-platform-external-boringssl/android-platform-external-boringssl_14.0.0+r45
 adb=android-platform-tools/android-platform-tools_34.0.5
 fetch f9223e8c15ad5d9e3f1cd50861f4c272658864661e2332bea5d60952aa0930cd $ssl.orig.tar.xz ssl.tar.xz

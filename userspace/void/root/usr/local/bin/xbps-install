@@ -4,6 +4,7 @@ if [ ! -e /run/runit.stopit ]; then
   exec /usr/bin/"${0##*/}" "$@"
 fi
 mount -o rw,remount /
+mount -o remount,size=1500M /var  # packages are downloaded there
 trap 'mount -o ro,remount /' EXIT
 resize2fs "$(findmnt -n -o SOURCE /)" &> /dev/null
 /usr/bin/"${0##*/}" "$@"

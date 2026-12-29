@@ -45,6 +45,7 @@ if [ -n "$VOID" ]; then
   (
     cd $BUILD_DIR/void
     lock=$DIR/userspace/void/packages.lock
+    sha256sum -c $lock 2> /dev/null | sed -n 's/: FAILED.*//p' | xargs -r rm -f || true  # a download that didn't finish
     comm -13 <(awk '{print $2}' $lock | sort) <(ls | sort) | xargs -r rm
     comm -23 <(awk '{print $2}' $lock | sort) <(ls | sort) | sed "s|.*|$VOID_REPO/&|" | \
       xargs -r curl --fail --silent --show-error --retry 10 --remote-name-all

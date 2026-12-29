@@ -17,6 +17,9 @@ sed -i 's/^export UV_PYTHON_PREFERENCE=only-system/export UV_PYTHON_PREFERENCE=o
 # nothing uses D-Bus. avahi.sh announces ssh with a file
 sed -i 's/^enable-dbus=warn/enable-dbus=no/' /etc/avahi/avahi-daemon.conf
 grep -qx enable-dbus=no /etc/avahi/avahi-daemon.conf
+rm /etc/avahi/services/sftp-ssh.service
+# the modem's peer isn't on the local network
+sed -i '/^proxyarp/d' /etc/ppp/options
 
 # Promote SSH sessions, leaving the listening daemon in the background.
 echo "session optional pam_exec.so /usr/comma/run_in_app_group.sh" >> /etc/pam.d/sshd
