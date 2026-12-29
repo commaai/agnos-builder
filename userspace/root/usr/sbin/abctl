@@ -39,8 +39,6 @@ TYPES = {
   'hyp': ('e1a6a689-0c8d-4cc6-b4e8-55a4320fbd8a', DORMANT),
   'qupfw': ('21d1219f-2ed1-4ab4-930a-41a16ae75f7f', DORMANT),
   'storsec': ('02db45fe-ad1b-4cb6-aecc-0042c637defa', DORMANT),
-  'xbl': ('dea0ba2c-cbdd-4805-b4f9-f428251c3e98',) * 2,
-  'xbl_config': ('5a325ae4-4276-b66d-0add-3494df27706a',) * 2,
   'mdtp': ('3878408a-e263-4b67-b878-6340b35b11e3', DORMANT),
   'mdtpsecapp': ('ea02d680-8712-4552-a3be-e6087829c1e6', DORMANT),
   'ImageFv': ('17911177-c9e6-4372-933c-804b678e666f', DORMANT),
@@ -156,6 +154,7 @@ class GPT:
     _, entries = self.read_table(lba)
     if entries != self.entries:
       raise OSError('GPT write verification failed')
+    self.arrays[lba] = entries
 
   def write(self):
     # Skip rewriting identical tables, e.g. set_success on every boot.
@@ -190,6 +189,18 @@ def query_lun(f, value=None):
   return struct.unpack_from('<I', data, 8)[0]
 
 
+def activate(partitions, slot):
+  other = 'b' if slot == 'a' else 'a'
+  for base, guids in TYPES.items():
+    active, inactive = f'{base}_{slot}', f'{base}_{other}'
+    if active not in partitions and inactive not in partitions:
+      continue
+    if active not in partitions or inactive not in partitions:
+      raise ValueError(f'incomplete partition pair: {base}')
+    partitions[active].update(active, SUCCESS | UNBOOTABLE, ACTIVE | PRIORITY | RETRIES, guids[0] if guids else None)
+    partitions[inactive].update(inactive, PRIORITY, 1 << 48, guids[1] if guids else None)
+
+
 def change_slot(command, slot):
   with ExitStack() as stack:
     paths = DISKS if command == 'set_active' else ('/dev/sde',)
@@ -207,28 +218,31 @@ def change_slot(command, slot):
       ufs = open_ufs_sg(stack)
       if query_lun(ufs) not in (1, 2):
         raise ValueError('invalid UFS boot LUN')
-      other = 'b' if slot == 'a' else 'a'
-      for base, guids in TYPES.items():
-        active, inactive = f'{base}_{slot}', f'{base}_{other}'
-        if active not in partitions and inactive not in partitions:
-          continue
-        if active not in partitions or inactive not in partitions:
-          raise ValueError(f'incomplete partition pair: {base}')
-        partitions[active].update(active, SUCCESS | UNBOOTABLE, ACTIVE | PRIORITY | RETRIES, guids[0] if guids else None)
-        # Match the shipped abctl, verified on hardware: only lower the old priority.
-        # ABL clears the old XBL ACTIVE bits in its primary GPT on the next boot.
-        partitions[inactive].update(inactive, PRIORITY, 1 << 48, guids[1] if guids else None)
+      lun = 1 if slot == 'a' else 2
+      if query_lun(ufs) != lun:
+        # The tables and the boot LUN can't change at the same time, and ABL doesn't boot when they disagree. But when
+        # the active slot is unbootable, it goes back to the other one and sets the LUN for it. So until the LUN is
+        # changed, losing power gets us back to the slot we're running.
+        running = boot_slot()
+        other = 'b' if running == 'a' else 'a'
+        activate(partitions, other)
+        partitions['boot_a'].update(f'boot_{other}', set_bits=UNBOOTABLE)
+        partitions['boot_a'].update(f'boot_{running}', UNBOOTABLE, SUCCESS)
+        # ABL sets these on the next boot if they aren't, but then the boot ROM needs this table.
+        for name in (f'xbl_{slot}', f'xbl_config_{slot}'):
+          partitions[name].update(name, set_bits=ACTIVE)
+        partitions[f'xbl_{slot}'].write()
+        partitions['boot_a'].write()
+        query_lun(ufs, lun)
+        if query_lun(ufs) != lun:
+          raise OSError('UFS boot LUN verification failed')
+      activate(partitions, slot)
     elif command == 'set_success':
       partitions[f'boot_{slot}'].update(f'boot_{slot}', UNBOOTABLE, SUCCESS)
     else:
       partitions[f'boot_{slot}'].update(f'boot_{slot}', PRIORITY | ACTIVE | RETRIES | SUCCESS, UNBOOTABLE)
-    for disk in disks:
-      disk.write()
+    partitions['boot_a'].write()
     if command == 'set_active':
-      value = 1 if slot == 'a' else 2
-      query_lun(ufs, value)
-      if query_lun(ufs) != value:
-        raise OSError('UFS boot LUN verification failed')
       # Existing AGNOS updaters use this text to recognize a completed swap.
       print(f'setting /dev/disk/by-partlabel/xbl_{slot} lun as boot lun')
 
