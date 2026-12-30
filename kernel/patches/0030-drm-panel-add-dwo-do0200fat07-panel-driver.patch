@@ -23,17 +23,17 @@ saves about 60 mW against a black picture.
  calibration once and make a calibration problem non-fatal]
 Signed-off-by: Adeeb Shihadeh <adeeb@comma.ai>
 ---
- drivers/gpu/drm/panel/Kconfig                 |  12 +
+ drivers/gpu/drm/panel/Kconfig                 |  11 +
  drivers/gpu/drm/panel/Makefile                |   1 +
- drivers/gpu/drm/panel/panel-dwo-do0200fat07.c | 527 ++++++++++++++++++
- 3 files changed, 540 insertions(+)
+ drivers/gpu/drm/panel/panel-dwo-do0200fat07.c | 439 ++++++++++++++++++
+ 3 files changed, 451 insertions(+)
  create mode 100644 drivers/gpu/drm/panel/panel-dwo-do0200fat07.c
 
 diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
-index 67fc671341..12688d166d 100644
+index 67fc671341..56c71ba502 100644
 --- a/drivers/gpu/drm/panel/Kconfig
 +++ b/drivers/gpu/drm/panel/Kconfig
-@@ -137,6 +137,18 @@ config DRM_PANEL_CHIPWEALTH_CH13726A
+@@ -137,6 +137,17 @@ config DRM_PANEL_CHIPWEALTH_CH13726A
  	  Say Y here if you want to enable support for ChipWealth
  	  CH13726A-based display panels.
  
@@ -42,7 +42,6 @@ index 67fc671341..12688d166d 100644
 +	depends on OF
 +	depends on DRM_MIPI_DSI
 +	depends on BACKLIGHT_CLASS_DEVICE
-+	select VIDEOMODE_HELPERS
 +	help
 +	  Say Y here if you want to enable support for the DWO DO0200FAT07
 +	  240x536 MIPI DSI panel used on the comma four. The driver applies
@@ -66,10 +65,10 @@ index 3b523cf378..ec940570ed 100644
  obj-$(CONFIG_DRM_PANEL_FEIXIN_K101_IM2BA02) += panel-feixin-k101-im2ba02.o
 diff --git a/drivers/gpu/drm/panel/panel-dwo-do0200fat07.c b/drivers/gpu/drm/panel/panel-dwo-do0200fat07.c
 new file mode 100644
-index 0000000000..7a210d5347
+index 0000000000..f1fd026552
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-dwo-do0200fat07.c
-@@ -0,0 +1,527 @@
+@@ -0,0 +1,439 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +// Copyright (c) 2026 Robin Reckmann <robin.reckmann@gmail.com>
 +
@@ -86,7 +85,6 @@ index 0000000000..7a210d5347
 +
 +#include <drm/drm_mipi_dsi.h>
 +#include <drm/drm_modes.h>
-+#include <drm/drm_of.h>
 +#include <drm/drm_panel.h>
 +#include <drm/drm_probe_helper.h>
 +
@@ -95,89 +93,16 @@ index 0000000000..7a210d5347
 +#define DWO_GAMMA_CHANNELS 3
 +#define DWO_GAMMA_POINTS 25
 +
-+static const u8 dwo_gamma_addr[DWO_GAMMA_CHANNELS][DWO_GAMMA_POINTS][2] = {
-+	{
-+		{ 0x00, 0x01 },
-+		{ 0x02, 0x03 },
-+		{ 0x04, 0x05 },
-+		{ 0x06, 0x07 },
-+		{ 0x08, 0x09 },
-+		{ 0x0a, 0x0b },
-+		{ 0x0c, 0x0d },
-+		{ 0x0e, 0x0f },
-+		{ 0x10, 0x11 },
-+		{ 0x12, 0x13 },
-+		{ 0x14, 0x15 },
-+		{ 0x16, 0x17 },
-+		{ 0x18, 0x19 },
-+		{ 0x1a, 0x1b },
-+		{ 0x1c, 0x1d },
-+		{ 0x1e, 0x1f },
-+		{ 0x20, 0x21 },
-+		{ 0x22, 0x23 },
-+		{ 0x24, 0x25 },
-+		{ 0x26, 0x27 },
-+		{ 0x28, 0x29 },
-+		{ 0x2a, 0x2b },
-+		{ 0x2d, 0x2f },
-+		{ 0x30, 0x31 },
-+		{ 0x32, 0x33 },
-+	},
-+	{
-+		{ 0x34, 0x35 },
-+		{ 0x36, 0x37 },
-+		{ 0x38, 0x39 },
-+		{ 0x3a, 0x3b },
-+		{ 0x3d, 0x3f },
-+		{ 0x40, 0x41 },
-+		{ 0x42, 0x43 },
-+		{ 0x44, 0x45 },
-+		{ 0x46, 0x47 },
-+		{ 0x48, 0x49 },
-+		{ 0x4a, 0x4b },
-+		{ 0x4c, 0x4d },
-+		{ 0x4e, 0x4f },
-+		{ 0x50, 0x51 },
-+		{ 0x52, 0x53 },
-+		{ 0x54, 0x55 },
-+		{ 0x56, 0x58 },
-+		{ 0x59, 0x5a },
-+		{ 0x5b, 0x5c },
-+		{ 0x5d, 0x5e },
-+		{ 0x5f, 0x60 },
-+		{ 0x61, 0x62 },
-+		{ 0x63, 0x64 },
-+		{ 0x65, 0x66 },
-+		{ 0x67, 0x68 },
-+	},
-+	{
-+		{ 0x69, 0x6a },
-+		{ 0x6b, 0x6c },
-+		{ 0x6d, 0x6e },
-+		{ 0x6f, 0x70 },
-+		{ 0x71, 0x72 },
-+		{ 0x73, 0x74 },
-+		{ 0x75, 0x76 },
-+		{ 0x77, 0x78 },
-+		{ 0x79, 0x7a },
-+		{ 0x7b, 0x7c },
-+		{ 0x7d, 0x7e },
-+		{ 0x7f, 0x80 },
-+		{ 0x81, 0x82 },
-+		{ 0x83, 0x84 },
-+		{ 0x85, 0x86 },
-+		{ 0x87, 0x88 },
-+		{ 0x89, 0x8a },
-+		{ 0x8b, 0x8c },
-+		{ 0x8d, 0x8e },
-+		{ 0x8f, 0x90 },
-+		{ 0x91, 0x92 },
-+		{ 0x93, 0x94 },
-+		{ 0x95, 0x96 },
-+		{ 0x97, 0x98 },
-+		{ 0x99, 0x9a },
-+	},
-+};
++/* The registers are consecutive, except for these, which aren't gamma points */
++static u8 dwo_gamma_reg(unsigned int i)
++{
++	static const u8 skip[] = { 0x2c, 0x2e, 0x3c, 0x3e, 0x57 };
++	unsigned int j;
++
++	for (j = 0; j < ARRAY_SIZE(skip); j++)
++		i += i >= skip[j];
++	return i;
++}
 +
 +struct dwo_do0200fat07 {
 +	struct drm_panel panel;
@@ -189,7 +114,6 @@ index 0000000000..7a210d5347
 +	struct mutex lock;
 +	bool prepared;
 +	bool blanked; /* display off because the brightness is 0 */
-+	enum drm_panel_orientation orientation;
 +	/* The calibration table, once loaded */
 +	u8 *gamma;
 +	/* No more attempts to load it: loaded, or not usable */
@@ -283,12 +207,12 @@ index 0000000000..7a210d5347
 +	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xfe, 0xa2);
 +	for (color = 0; color < DWO_GAMMA_CHANNELS; color++) {
 +		for (point = DWO_GAMMA_POINTS - 1; point >= 0; point--) {
-+			const u8 *value = &ctx->gamma[(color * DWO_GAMMA_POINTS + point) * 2];
-+			u8 command[] = { dwo_gamma_addr[color][point][0], value[0] };
++			unsigned int i = (color * DWO_GAMMA_POINTS + point) * 2;
++			u8 command[] = { dwo_gamma_reg(i), ctx->gamma[i] };
 +
 +			mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, command, sizeof(command));
-+			command[0] = dwo_gamma_addr[color][point][1];
-+			command[1] = value[1];
++			command[0] = dwo_gamma_reg(i + 1);
++			command[1] = ctx->gamma[i + 1];
 +			mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, command, sizeof(command));
 +		}
 +	}
@@ -444,21 +368,12 @@ index 0000000000..7a210d5347
 +	return 1;
 +}
 +
-+static enum drm_panel_orientation
-+dwo_do0200fat07_get_orientation(struct drm_panel *panel)
-+{
-+	struct dwo_do0200fat07 *ctx = to_dwo_do0200fat07(panel);
-+
-+	return ctx->orientation;
-+}
-+
 +static const struct drm_panel_funcs dwo_do0200fat07_panel_funcs = {
 +	.prepare = dwo_do0200fat07_prepare,
 +	.unprepare = dwo_do0200fat07_unprepare,
 +	.enable = dwo_do0200fat07_enable,
 +	.disable = dwo_do0200fat07_disable,
 +	.get_modes = dwo_do0200fat07_get_modes,
-+	.get_orientation = dwo_do0200fat07_get_orientation,
 +};
 +
 +static int dwo_do0200fat07_bl_update_status(struct backlight_device *bl)
@@ -548,10 +463,6 @@ index 0000000000..7a210d5347
 +	if (IS_ERR(ctx->panel.backlight))
 +		return dev_err_probe(dev, PTR_ERR(ctx->panel.backlight),
 +				     "Failed to create backlight\n");
-+
-+	ret = drm_of_get_panel_orientation(dev->of_node, &ctx->orientation);
-+	if (ret)
-+		return dev_err_probe(dev, ret, "Failed to get orientation\n");
 +
 +	drm_panel_add(&ctx->panel);
 +

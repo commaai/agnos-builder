@@ -109,8 +109,6 @@
 
 		reset-gpios = <&tlmm 6 GPIO_ACTIVE_LOW>;
 
-		rotation = <90>;
-
 		port {
 			panel_in: endpoint {
 				remote-endpoint = <&mdss_dsi0_out>;
