@@ -98,10 +98,6 @@ install -d -o "$USERNAME" -g "$USERNAME" /data /persist
 install -d /config
 ln -sf /bin/bash /bin/sh
 
-# Ubuntu Base doesn't provide the merged /lib64 directory.
-mkdir /usr/lib64
-ln -s usr/lib64 /lib64
-
 /tmp/agnos/openpilot_dependencies.sh
 
 # Versioned LLVM packages don't provide the unversioned commands.
