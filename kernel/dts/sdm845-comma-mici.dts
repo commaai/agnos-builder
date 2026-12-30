@@ -191,6 +191,7 @@
 		label = "led:torch_2"; /* the downstream name, for openpilot */
 		led-sources = <3>;
 		led-max-microamp = <300000>;
+		max-brightness = <300>; /* in mA, as downstream */
 	};
 };
 
