@@ -11,8 +11,6 @@ output/
 output/*
 !output/linux-headers/
 !output/linux-headers/**
-!output/kernel-modules/
-!output/kernel-modules/**
 edk2_tici/
 linux/
 .git

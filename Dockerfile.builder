@@ -15,8 +15,8 @@ RUN apt-get update && \
     $([ "$(uname -m)" = aarch64 ] || echo gcc-aarch64-linux-gnu) \
     bison \
     flex \
-    kmod \
     rsync \
+    wireless-regdb \
     libssl-dev \
     bc \
     python-is-python3 \

@@ -19,7 +19,6 @@ PARTITION_TIMEOUT=5
 # above PARTITION_TIMEOUT, a mount still has to find its partition and maybe format it
 MOUNT_TIMEOUT=10
 SOUND_TIMEOUT=20
-VIDEO_TIMEOUT=10
 
 RET=0
 PIDS=()
@@ -169,7 +168,6 @@ function mount_home {
 
 function start_venus {
   wait_mount /firmware
-  wait_for $VIDEO_TIMEOUT [ -e /dev/video33 ]
   # opening the node boots the venus encoder
   : < /dev/video33
 }
@@ -182,8 +180,8 @@ function start_sound {
   wait_mount /firmware
   local ret=0
 
-  # boots the ADSP. the card registers once its services are up
-  modprobe qcom_q6v5_pas
+  # the card registers once the ADSP's services are up
+  echo start > /sys/devices/platform/remoteproc-adsp/remoteproc/*/state
   wait_for $SOUND_TIMEOUT sound_card_ready
 
   amixer -D hw:0 -q cset "name='SEC_MI2S_RX Audio Mixer MultiMedia1'" 1
@@ -284,9 +282,6 @@ function setup_devices {
     echo "only found ${#found[@]} of ${#parts[@]} partitions"
     ret=1
   fi
-
-  # these drivers are modules, and there's no udev to load them
-  modprobe -a spectra_camera msm_vidc
 
   # on purpose, a device that shows up after this doesn't get its permissions, unless it's hotpluggable.
   # see "no late handling" at the top

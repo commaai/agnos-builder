@@ -75,7 +75,7 @@ build_kernel() {
   echo "-- First make --"
   make $DEFCONFIG O=out
   echo "-- Second make: $(nproc --all) cores --"
-  make -j$(nproc --all) O=out Image modules qcom/sdm845-comma-{mici,tizi}.dtb
+  make -j$(nproc --all) O=out Image qcom/sdm845-comma-{mici,tizi}.dtb
 
   # Turn on if you want perf
   # LDFLAGS=-static make -j$(nproc --all) -C tools/perf
@@ -116,11 +116,6 @@ build_kernel() {
   echo "-- Install kernel UAPI headers --"
   rm -rf $OUTPUT_DIR/linux-headers
   make headers_install O=out INSTALL_HDR_PATH=$OUTPUT_DIR/linux-headers
-
-  echo "-- Install kernel modules --"
-  rm -rf $OUTPUT_DIR/kernel-modules
-  export INSTALL_MOD_PATH=$OUTPUT_DIR/kernel-modules
-  make modules_install O=out
 }
 
 # Run build_kernel in container
