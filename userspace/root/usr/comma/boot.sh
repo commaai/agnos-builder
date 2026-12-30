@@ -123,7 +123,7 @@ function mount_firmware {
 }
 
 function mount_persist {
-  mount_part persist /persist -o ro,discard,nosuid,nodev,noexec
+  mount_part persist /persist -o ro,nosuid,nodev,noexec
 }
 
 function mount_data {
