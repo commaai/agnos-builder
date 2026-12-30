@@ -453,7 +453,7 @@ index 0000000000..c4ebd4cd66
 +		.max_brightness = 1023,
 +	};
 +
-+	return devm_backlight_device_register(dev, dev_name(dev), dev, ctx,
++	return devm_backlight_device_register(dev, "panel0-backlight", dev, ctx,
 +					      &samsung_ea8074_bl_ops, &props);
 +}
 +

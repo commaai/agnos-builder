@@ -417,7 +417,7 @@ index 0000000000..f1fd026552
 +		.max_brightness = 255,
 +	};
 +
-+	return devm_backlight_device_register(dev, dev_name(dev), dev, ctx,
++	return devm_backlight_device_register(dev, "panel0-backlight", dev, ctx,
 +					      &dwo_do0200fat07_bl_ops, &props);
 +}
 +
