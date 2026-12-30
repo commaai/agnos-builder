@@ -23,13 +23,6 @@ RUN apt-get update && apt-get install -yq --no-install-recommends \
 COPY ./userspace/build_msm_daemons.sh ./userspace/rmtfs.patch /tmp/agnos/
 RUN /tmp/agnos/build_msm_daemons.sh
 
-# Firmware packages are architecture independent, so assemble them natively.
-FROM --platform=$BUILDPLATFORM ubuntu:24.04 AS agnos-firmware
-RUN apt-get update && apt-get install -yq --no-install-recommends ca-certificates curl python3 zstd
-COPY ./userspace/build_firmware.sh /tmp/agnos/
-COPY ./userspace/firmware/ /tmp/agnos/
-RUN /tmp/agnos/build_firmware.sh
-
 # ################## #
 # ###### Base ###### #
 # ################## #
@@ -63,7 +56,6 @@ FROM agnos-base AS agnos
 COPY --from=agnos-compiler-adbd /tmp/agnos/adbd /usr/comma/adbd
 COPY --from=agnos-compiler-adbd /tmp/adbd-build/packages/modules/adb/NOTICE /usr/share/doc/adbd/NOTICE
 COPY --from=agnos-compiler-msm /tmp/agnos/msm-daemons/ /
-COPY --from=agnos-firmware /tmp/agnos/firmware/ /
 
 # services.sh runs the packaged modem.py (AT + IPv4 PPP).
 RUN apt-get update && \
@@ -110,9 +102,6 @@ RUN tic -x -o /usr/share/terminfo /usr/share/terminfo/ghostty.terminfo && \
 RUN tar -xJf /usr/comma/agnos-apps.tar.xz -C /usr/comma --no-same-permissions && \
     rm /usr/comma/agnos-apps.tar.xz && \
     for app in setup reset updater; do ln -sfn agnos-apps/$app /usr/comma/$app; done
-# The apps were built with an older raylib that can't draw on mainline, the venv's can
-RUN cp $XDG_DATA_HOME/venv/lib/python3.12/site-packages/raylib_nb/_raylib_comma.abi3.so /usr/comma/agnos-apps/raylib_nb/_raylib_comma.so && \
-    llvm-strip --strip-debug /usr/comma/agnos-apps/raylib_nb/_raylib_comma.so
 COPY ./userspace/root/home/$USERNAME/.config/ /root/.config
 
 RUN chown -R $USERNAME: /home/$USERNAME
@@ -135,7 +124,7 @@ RUN echo "session optional pam_exec.so /usr/comma/run_in_app_group.sh" >> /etc/p
 RUN echo "precedence ::ffff:0:0/96 100" >> /etc/gai.conf
 
 # Block incoming cellular traffic, including modem.py's PPP interface.
-# The kernel has xtables, not all of what Ubuntu's default nftables backend needs.
+# The SDM845 kernel supports xtables, not Ubuntu's default nftables backend.
 RUN update-alternatives --set iptables /usr/sbin/iptables-legacy && \
     update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy
 

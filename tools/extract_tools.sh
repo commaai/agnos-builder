@@ -6,11 +6,17 @@ git lfs &> /dev/null || {
   exit 1
 }
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
+THIS_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+ROOT=$DIR/..
+
+cd $DIR
 
 # grep for `-`, which stands for LFS pointer
-if git lfs ls-files | awk '{print $2}' | grep -q -- "-"; then
+git lfs ls-files | awk '{print $2}' | grep "-" &>/dev/null && {
   echo "Pulling git lfs objects..."
+  cd $ROOT
   git lfs install
   git lfs pull
-fi
+  cd $DIR
+}

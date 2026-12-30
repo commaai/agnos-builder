@@ -380,18 +380,23 @@ function setup_devices {
 }
 
 function setup_gpios {
+  # a UP's TCAN driver owns some of these and nothing there uses them, it exports its own
+  grep -q "ultimate provisioning" /sys/firmware/devicetree/base/model && return 0
+
   # keep going so one bad pin doesn't take the rest with it, and fail at the end
   set +e
   local ret=0
   trap 'ret=1' ERR
 
-  # openpilot drives these through the legacy sysfs ABI, as gpio<TLMM base + pin>. lte.sh and
-  # power_drop_monitor.py take theirs by name from the character device, which an export would block
   local pins=(
     49   # SOM_ST_IO
     134  # ST_BOOT0
+    50   # LTE_RST_N
+    116  # LTE_PWRKEY
     124  # ST_RST_N
     34   # GPS_PWR_EN, not connected on mici but pigeond still drives it
+    52   # LTE_BOOT
+    30   # HUB_RST_N
   )
   if grep -q mici /sys/firmware/devicetree/base/model; then
     pins+=(
@@ -415,8 +420,7 @@ function setup_gpios {
   chmod -f 770 "${nodes[@]}"
 
   # the internal USB hub's reset, which nothing else drives
-  # shellcheck disable=SC2046  # gpiofind prints the chip and the offset
-  gpioset $(gpiofind HUB_RST_N)=1
+  echo high > /sys/class/gpio/gpio$((base + 30))/direction
 
   return $ret
 }

@@ -117,7 +117,7 @@ function before_comma {
 # the session is outside this service if tmux already had a server
 function after_comma { timeout -k 1 1 sudo -u comma tmux kill-session -t comma 2> /dev/null; }
 
-# With Ubuntu 24.04, the console is not properly hung up when the getty is started. Force hangup with this.
+# With Ubuntu 24.04 and 4.9 Kernel, the console is not properly hung up when the getty is started. Force hangup with this.
 function before_console { stty -F /dev/ttyMSM0 hupcl; }
 
 # if it fails, the service ends and runit tries again

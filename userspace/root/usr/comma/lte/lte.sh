@@ -1,9 +1,15 @@
 #!/bin/bash
 
-# the board's DT names its GPIO lines (gpio-line-names)
 function gpio {
-  gpioset $(gpiofind $1)=$2
+  echo "out" > /sys/class/gpio/gpio$1/direction
+  echo $2 > /sys/class/gpio/gpio$1/value
 }
+
+# the number of the SoC's first pin depends on the kernel
+TLMM_BASE=$(cat /sys/bus/platform/devices/3400000.pinctrl/gpio/gpiochip*/base)
+LTE_RST_N=$((TLMM_BASE + 50))
+LTE_BOOT=$((TLMM_BASE + 52))
+LTE_PWRKEY=$((TLMM_BASE + 116))
 
 function is_modem_up {
   if lsusb -d "0x2c7c:" >/dev/null 2>&1; then
@@ -15,16 +21,16 @@ function is_modem_up {
 
 function reset {
   echo " Resetting..."
-  gpio LTE_RST_N 1
+  gpio $LTE_RST_N 1
   sleep 1
-  gpio LTE_RST_N 0
+  gpio $LTE_RST_N 0
 }
 
 function power_button {
   echo " Pulsing power button..."
-  gpio LTE_PWRKEY 1
+  gpio $LTE_PWRKEY 1
   sleep 1
-  gpio LTE_PWRKEY 0
+  gpio $LTE_PWRKEY 0
 }
 
 function is_online {
@@ -44,7 +50,7 @@ function is_online {
 }
 
 # Boot into the regular mode
-gpio LTE_BOOT 0
+gpio $LTE_BOOT 0
 
 case "$1" in
   start)

@@ -52,6 +52,18 @@ To change the config, run
 `make ARCH=arm64 O=../kernel-out comma_defconfig menuconfig savedefconfig` in
 `build/linux` and copy `../kernel-out/defconfig` to `kernel/configs/`.
 
+## Firmware
+
+Qualcomm's signed firmware comes from the modem partition, `/firmware/image`. The
+rest is in `userspace/root/usr/lib/firmware`, from linux-firmware 20240318
+(Ubuntu's `20240318.git3b128b60-0ubuntu3.1`), with two changes to ath10k's, made
+with qca-swiss-army-knife's `ath10k-bdencoder` and `ath10k-fwencoder`:
+
+- `board-2.bin` also has comma's board data, `variant=comma-{mici,tizi}` in the
+  DTs. They're the 4.9 kernel's `usr/comma/wlan/bdwlan.b01` and `.b00`.
+- `firmware-5.bin` says `mfp-support`. Without it, networks with protected
+  management frames (802.11w) get no aggregation, which is much slower.
+
 ## Camera
 
 Upstream SDM845 CAMSS can capture the OS04C10 sensors as RAW12, but has no
