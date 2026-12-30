@@ -101,7 +101,7 @@ The second priority is to be a good platform for all sorts of [robotics developm
 
 Now that AGNOS is good at running openpilot, the next things up are:
 * speedups: build system, CI, boot time, etc.
-* cleanups: Android kernel to mainline kernel, simplify the build system, etc.
+* cleanups: simplify the build system, etc.
 * open source: AGNOS started with a bunch blobs for various things, like the bootloaders. We want to move everything we can to open source versions built in this repo.
 
 Some concrete things on the roadmap:

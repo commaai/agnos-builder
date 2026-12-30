@@ -13,7 +13,7 @@ Here are some useful commands:
   Install Python packages
     └── pip install <pkg>
 
-  Edit files in /usr or /etc
+  Edit files in /usr, /etc or /opt
     └── sudo /usr/comma/writable.sh
 
 The system partition can't be written: all of these last until the next

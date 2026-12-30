@@ -70,7 +70,7 @@ update_old_openpilot () {
         sudo reboot
         sleep infinity
       fi
-      PYTHONPATH=$op /usr/comma/updater $dir/agnos.py $dir/agnos.json  # reboots when it's done
+      PYTHONPATH=$op /usr/comma/updater $dir/agnos.py $dir/agnos.json  # reboots if it succeeds
       return
     fi
   done
