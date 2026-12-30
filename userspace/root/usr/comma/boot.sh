@@ -122,7 +122,8 @@ function mount_persist {
 }
 
 function mount_data {
-  mount_part userdata /data -o discard,noatime,nodiratime,nosuid,nodev
+  # dioread_lock, the default in 4.9: without it a power cut can leave new files full of zeros
+  mount_part userdata /data -o discard,noatime,nodiratime,nosuid,nodev,dioread_lock
   # first, so comma.sh can still clean up /data if something below fails
   chown comma: /data
   rm -rf /data/tmp
