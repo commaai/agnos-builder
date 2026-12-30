@@ -181,7 +181,7 @@ RUN --mount=type=bind,from=agnos,target=/rootfs,rw \
     setcap cap_net_raw+ep bin/ping && \
     printf "%s\n%s\n" "$GIT_HASH" "$BUILD_DATETIME" > BUILD && \
     mkdir /out && \
-    mkfs.erofs --quiet --preserve-mtime /tmp/system.img /rootfs && \
+    mkfs.erofs --quiet --preserve-mtime -zzstd,level=9 -C16384 -Efragments /tmp/system.img /rootfs && \
     truncate -s ">$ROOTFS_IMAGE_SIZE" /tmp/system.img && \
     img2simg /tmp/system.img /out/system.img && \
     rm /tmp/system.img && \
