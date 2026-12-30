@@ -208,9 +208,6 @@ function set_memory_limits {
   # a process exiting with thousands of threads stalls the whole SoC, ~8 ms per 1000. the
   # background peaks under 100 tasks
   echo 512 > /sys/fs/cgroup/background/pids.max
-  # with no swap, a working set larger than RAM evicts the code of running processes, and they all stall reading it
-  # back in. when the last second's doesn't fit, this runs the OOM killer instead
-  echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms
 }
 
 function set_cpu_limits {
