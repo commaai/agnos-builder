@@ -186,8 +186,8 @@ function remoteproc_running {
   return 1
 }
 
-# there's no udev to load modules, so whichever job needs a device loads its driver. the ones that
-# are modules rather than built in need /firmware when they probe, see kernel/README.md
+# there's no udev to load modules, so whichever job needs a device loads its driver. most drivers are
+# built in, but these load firmware as they probe, which would be before / or /firmware is mounted
 function start_vidc {
   # the first open boots the video firmware from here
   wait_mount /firmware

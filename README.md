@@ -60,7 +60,7 @@ Flashing to a comma 3/3X (Be sure to set your device in QDL mode before flashing
 ./flash_all.sh 
 ```
 
-The kernel modules are in `system.img`, so flash both images from the same build, see [kernel/README.md](kernel/README.md).
+The kernel modules are in `system.img`, so flash both images from the same build.
 
 In the event that flashing from building doesn't work, `scripts/download-from-manifest.py` allows you to download the latest AGNOS version for flashing.
 
