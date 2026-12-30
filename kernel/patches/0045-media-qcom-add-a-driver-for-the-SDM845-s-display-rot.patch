@@ -10,12 +10,12 @@ instead of 1.7 ms.
 ---
  drivers/media/platform/qcom/Kconfig       |  12 +
  drivers/media/platform/qcom/Makefile      |   1 +
- drivers/media/platform/qcom/sde_rotator.c | 776 ++++++++++++++++++++++
- 3 files changed, 789 insertions(+)
+ drivers/media/platform/qcom/sde_rotator.c | 717 ++++++++++++++++++++++
+ 3 files changed, 730 insertions(+)
  create mode 100644 drivers/media/platform/qcom/sde_rotator.c
 
 diff --git a/drivers/media/platform/qcom/Kconfig b/drivers/media/platform/qcom/Kconfig
-index 4f4d3a6..b901c17 100644
+index 4f4d3a68e6..ebbb2b06bc 100644
 --- a/drivers/media/platform/qcom/Kconfig
 +++ b/drivers/media/platform/qcom/Kconfig
 @@ -5,3 +5,15 @@ comment "Qualcomm media platform drivers"
@@ -33,9 +33,9 @@ index 4f4d3a6..b901c17 100644
 +	select V4L2_MEM2MEM_DEV
 +	help
 +	  V4L2 mem2mem driver for the offline rotator in the display subsystem
-+	  of the SDM845. It turns and flips RGBA frames.
++	  of the SDM845. It turns RGBA frames by 90 or 270 degrees.
 diff --git a/drivers/media/platform/qcom/Makefile b/drivers/media/platform/qcom/Makefile
-index ea2221a..064b9bf 100644
+index ea2221a202..064b9bf02d 100644
 --- a/drivers/media/platform/qcom/Makefile
 +++ b/drivers/media/platform/qcom/Makefile
 @@ -2,3 +2,4 @@
@@ -45,15 +45,15 @@ index ea2221a..064b9bf 100644
 +obj-$(CONFIG_VIDEO_QCOM_SDE_ROTATOR) += sde_rotator.o
 diff --git a/drivers/media/platform/qcom/sde_rotator.c b/drivers/media/platform/qcom/sde_rotator.c
 new file mode 100644
-index 0000000..5d6991b
+index 0000000000..4d1715aa17
 --- /dev/null
 +++ b/drivers/media/platform/qcom/sde_rotator.c
-@@ -0,0 +1,776 @@
+@@ -0,0 +1,717 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Offline rotator of the SDM845's display subsystem, as a V4L2 mem2mem device
 + *
-+ * It copies linear RGBA frames, flipped and turned by a multiple of 90 degrees.
++ * It copies linear RGBA frames, turned by 90 or 270 degrees and flipped before that.
 + * The register programming is what the downstream sde_rotator driver does for
 + * them (sde_rotator_r3.c), without its command queue, UBWC, YUV, scaling and
 + * inline rotation.
@@ -78,7 +78,6 @@ index 0000000..5d6991b
 +
 +#include <media/v4l2-ctrls.h>
 +#include <media/v4l2-device.h>
-+#include <media/v4l2-event.h>
 +#include <media/v4l2-ioctl.h>
 +#include <media/v4l2-mem2mem.h>
 +#include <media/videobuf2-dma-contig.h>
@@ -204,7 +203,7 @@ index 0000000..5d6991b
 +	struct v4l2_ctrl_handler ctrls;
 +	struct v4l2_pix_format src_fmt, dst_fmt;
 +	u32 rotate;
-+	bool hflip, vflip;
++	bool vflip;
 +};
 +
 +static struct rot_ctx *file_to_rot_ctx(struct file *file)
@@ -225,14 +224,13 @@ index 0000000..5d6991b
 +	void __iomem *base = ctx->rot->base;
 +	u32 src_size = in->height << 16 | in->width;
 +	u32 dst_size = out->height << 16 | out->width;
-+	bool rot90 = ctx->rotate % 180;
 +	bool rot180 = ctx->rotate >= 180;
 +	u32 op_mode = ROT_SRC_OP_MODE_PE_OVERRIDE;
 +	u32 write_config = ROT_WRITE_CONFIG_BANK(ROT_HIGHEST_BANK_BIT);
 +	int i;
 +
-+	/* the flips come before the turn */
-+	if (ctx->hflip != rot180)
++	/* the flips come before the turn by 90 degrees, and both together turn by 180 */
++	if (rot180)
 +		op_mode |= ROT_SRC_OP_MODE_FLIP_LR;
 +	if (ctx->vflip != rot180)
 +		op_mode |= ROT_SRC_OP_MODE_FLIP_UD;
@@ -251,8 +249,7 @@ index 0000000..5d6991b
 +		writel_relaxed(0, base + ROT_SSPP_SRC_ADDR(i));
 +	writel_relaxed(in->bytesperline, base + ROT_SSPP_SRC_YSTRIDE0);
 +	writel_relaxed(0, base + ROT_SSPP_SRC_YSTRIDE1);
-+	writel_relaxed(ROT_FORMAT_RGBA32 | (rot90 ? ROT_SRC_FORMAT_ROT90 : 0),
-+		       base + ROT_SSPP_SRC_FORMAT);
++	writel_relaxed(ROT_FORMAT_RGBA32 | ROT_SRC_FORMAT_ROT90, base + ROT_SSPP_SRC_FORMAT);
 +	writel_relaxed(ROT_PATTERN_RGBA32, base + ROT_SSPP_SRC_UNPACK_PATTERN);
 +	writel_relaxed(op_mode, base + ROT_SSPP_SRC_OP_MODE);
 +	writel_relaxed(ROT_FETCH_CONFIG_RESET_VALUE |
@@ -288,8 +285,7 @@ index 0000000..5d6991b
 +	writel_relaxed(ROT_SAFE_LUT, base + ROT_WB_SAFE_LUT);
 +
 +	writel_relaxed(0, base + ROTTOP_DNSC);
-+	writel_relaxed(ROT_OP_MODE_EN | (rot90 ? ROT_OP_MODE_ROT90 : 0),
-+		       base + ROTTOP_OP_MODE);
++	writel_relaxed(ROT_OP_MODE_EN | ROT_OP_MODE_ROT90, base + ROTTOP_OP_MODE);
 +	writel_relaxed(ROT_INTR_DONE, base + ROTTOP_INTR_CLEAR);
 +	writel_relaxed(ROT_INTR_DONE, base + ROTTOP_INTR_EN);
 +	writel(ROT_START, base + ROTTOP_START_CTRL);
@@ -394,16 +390,8 @@ index 0000000..5d6991b
 +{
 +	const struct v4l2_pix_format *fmt = rot_get_fmt(vb2_get_drv_priv(vq), vq->type);
 +
-+	if (*num_planes)
-+		return sizes[0] < fmt->sizeimage ? -EINVAL : 0;
 +	*num_planes = 1;
 +	sizes[0] = fmt->sizeimage;
-+	return 0;
-+}
-+
-+static int rot_buf_out_validate(struct vb2_buffer *vb)
-+{
-+	to_vb2_v4l2_buffer(vb)->field = V4L2_FIELD_NONE;
 +	return 0;
 +}
 +
@@ -438,7 +426,6 @@ index 0000000..5d6991b
 +
 +static const struct vb2_ops rot_vb2_ops = {
 +	.queue_setup		= rot_queue_setup,
-+	.buf_out_validate	= rot_buf_out_validate,
 +	.buf_prepare		= rot_buf_prepare,
 +	.buf_queue		= rot_buf_queue,
 +	.stop_streaming		= rot_stop_streaming,
@@ -455,7 +442,7 @@ index 0000000..5d6991b
 +	for (i = 0; i < ARRAY_SIZE(queues); i++) {
 +		struct vb2_queue *vq = queues[i];
 +
-+		vq->io_modes = VB2_MMAP | VB2_DMABUF;
++		vq->io_modes = VB2_DMABUF;
 +		vq->drv_priv = ctx;
 +		vq->buf_struct_size = sizeof(struct v4l2_m2m_buffer);
 +		vq->ops = &rot_vb2_ops;
@@ -470,28 +457,21 @@ index 0000000..5d6991b
 +	return 0;
 +}
 +
-+/* formats. the destination has the size of the turned source, and the rows of both can be padded */
++/* formats. the destination has the size of the turned source, the rows of both aren't padded */
 +
 +static void rot_fill_fmt(struct v4l2_pix_format *fmt)
 +{
-+	fmt->bytesperline = clamp(ALIGN(min(fmt->bytesperline, ROT_MAX_SIZE * ROT_BPP), ROT_BPP),
-+				  fmt->width * ROT_BPP, ROT_MAX_SIZE * ROT_BPP);
++	fmt->bytesperline = fmt->width * ROT_BPP;
 +	fmt->sizeimage = fmt->bytesperline * fmt->height;
 +	fmt->pixelformat = V4L2_PIX_FMT_RGBA32;
 +	fmt->field = V4L2_FIELD_NONE;
 +	fmt->colorspace = V4L2_COLORSPACE_SRGB;
-+	fmt->ycbcr_enc = V4L2_YCBCR_ENC_DEFAULT;
-+	fmt->quantization = V4L2_QUANTIZATION_DEFAULT;
-+	fmt->xfer_func = V4L2_XFER_FUNC_DEFAULT;
-+	fmt->flags = 0;
 +}
 +
-+static void rot_fill_dst_fmt(const struct rot_ctx *ctx, u32 rotate, struct v4l2_pix_format *fmt)
++static void rot_fill_dst_fmt(const struct rot_ctx *ctx, struct v4l2_pix_format *fmt)
 +{
-+	bool rot90 = rotate % 180;
-+
-+	fmt->width = rot90 ? ctx->src_fmt.height : ctx->src_fmt.width;
-+	fmt->height = rot90 ? ctx->src_fmt.width : ctx->src_fmt.height;
++	fmt->width = ctx->src_fmt.height;
++	fmt->height = ctx->src_fmt.width;
 +	rot_fill_fmt(fmt);
 +}
 +
@@ -502,74 +482,47 @@ index 0000000..5d6991b
 +	return 0;
 +}
 +
-+static int rot_enum_fmt(struct file *file, void *priv, struct v4l2_fmtdesc *f)
-+{
-+	if (f->index)
-+		return -EINVAL;
-+	f->pixelformat = V4L2_PIX_FMT_RGBA32;
-+	return 0;
-+}
-+
 +static int rot_g_fmt(struct file *file, void *priv, struct v4l2_format *f)
 +{
-+	f->fmt.pix = *rot_get_fmt(file_to_rot_ctx(file), f->type);
-+	return 0;
-+}
-+
-+static int rot_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
-+{
 +	struct rot_ctx *ctx = file_to_rot_ctx(file);
-+	struct v4l2_pix_format *fmt = &f->fmt.pix;
 +
-+	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
-+		fmt->width = clamp(fmt->width, ROT_MIN_SIZE, ROT_MAX_SIZE);
-+		fmt->height = clamp(fmt->height, ROT_MIN_SIZE, ROT_MAX_SIZE);
-+		rot_fill_fmt(fmt);
-+	} else {
-+		rot_fill_dst_fmt(ctx, ctx->rotate, fmt);
-+	}
++	f->fmt.pix = V4L2_TYPE_IS_OUTPUT(f->type) ? ctx->src_fmt : ctx->dst_fmt;
 +	return 0;
 +}
 +
 +static int rot_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 +{
 +	struct rot_ctx *ctx = file_to_rot_ctx(file);
++	struct v4l2_pix_format *fmt = &f->fmt.pix;
 +
 +	/* the source's format sets the destination's */
 +	if (vb2_is_busy(v4l2_m2m_get_dst_vq(ctx->fh.m2m_ctx)) ||
 +	    vb2_is_busy(v4l2_m2m_get_vq(ctx->fh.m2m_ctx, f->type)))
 +		return -EBUSY;
 +
-+	rot_try_fmt(file, priv, f);
-+	*rot_get_fmt(ctx, f->type) = f->fmt.pix;
 +	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
-+		ctx->dst_fmt.bytesperline = 0;
-+		rot_fill_dst_fmt(ctx, ctx->rotate, &ctx->dst_fmt);
++		fmt->width = clamp(fmt->width, ROT_MIN_SIZE, ROT_MAX_SIZE);
++		fmt->height = clamp(fmt->height, ROT_MIN_SIZE, ROT_MAX_SIZE);
++		rot_fill_fmt(fmt);
++		ctx->src_fmt = *fmt;
++		rot_fill_dst_fmt(ctx, &ctx->dst_fmt);
++	} else {
++		*fmt = ctx->dst_fmt;
 +	}
 +	return 0;
 +}
 +
 +static const struct v4l2_ioctl_ops rot_ioctl_ops = {
 +	.vidioc_querycap		= rot_querycap,
-+	.vidioc_enum_fmt_vid_cap	= rot_enum_fmt,
 +	.vidioc_g_fmt_vid_cap		= rot_g_fmt,
-+	.vidioc_try_fmt_vid_cap		= rot_try_fmt,
 +	.vidioc_s_fmt_vid_cap		= rot_s_fmt,
-+	.vidioc_enum_fmt_vid_out	= rot_enum_fmt,
 +	.vidioc_g_fmt_vid_out		= rot_g_fmt,
-+	.vidioc_try_fmt_vid_out		= rot_try_fmt,
 +	.vidioc_s_fmt_vid_out		= rot_s_fmt,
 +	.vidioc_reqbufs			= v4l2_m2m_ioctl_reqbufs,
-+	.vidioc_querybuf		= v4l2_m2m_ioctl_querybuf,
 +	.vidioc_qbuf			= v4l2_m2m_ioctl_qbuf,
 +	.vidioc_dqbuf			= v4l2_m2m_ioctl_dqbuf,
-+	.vidioc_prepare_buf		= v4l2_m2m_ioctl_prepare_buf,
-+	.vidioc_create_bufs		= v4l2_m2m_ioctl_create_bufs,
-+	.vidioc_expbuf			= v4l2_m2m_ioctl_expbuf,
 +	.vidioc_streamon		= v4l2_m2m_ioctl_streamon,
 +	.vidioc_streamoff		= v4l2_m2m_ioctl_streamoff,
-+	.vidioc_subscribe_event		= v4l2_ctrl_subscribe_event,
-+	.vidioc_unsubscribe_event	= v4l2_event_unsubscribe,
 +};
 +
 +static int rot_s_ctrl(struct v4l2_ctrl *ctrl)
@@ -577,20 +530,10 @@ index 0000000..5d6991b
 +	struct rot_ctx *ctx = container_of(ctrl->handler, struct rot_ctx, ctrls);
 +
 +	switch (ctrl->id) {
-+	case V4L2_CID_HFLIP:
-+		ctx->hflip = ctrl->val;
-+		return 0;
 +	case V4L2_CID_VFLIP:
 +		ctx->vflip = ctrl->val;
 +		return 0;
 +	case V4L2_CID_ROTATE:
-+		/* the sides of the destination swap */
-+		if (ctrl->val % 180 != ctx->rotate % 180) {
-+			if (vb2_is_busy(v4l2_m2m_get_dst_vq(ctx->fh.m2m_ctx)))
-+				return -EBUSY;
-+			ctx->dst_fmt.bytesperline = 0;
-+			rot_fill_dst_fmt(ctx, ctrl->val, &ctx->dst_fmt);
-+		}
 +		ctx->rotate = ctrl->val;
 +		return 0;
 +	default:
@@ -614,16 +557,16 @@ index 0000000..5d6991b
 +	if (!ctx)
 +		return -ENOMEM;
 +	ctx->rot = rot;
++	ctx->rotate = 90;
 +	ctx->src_fmt.width = 640;
 +	ctx->src_fmt.height = 480;
 +	rot_fill_fmt(&ctx->src_fmt);
-+	rot_fill_dst_fmt(ctx, 0, &ctx->dst_fmt);
++	rot_fill_dst_fmt(ctx, &ctx->dst_fmt);
 +
 +	v4l2_fh_init(&ctx->fh, video_devdata(file));
-+	v4l2_ctrl_handler_init(&ctx->ctrls, 3);
-+	v4l2_ctrl_new_std(&ctx->ctrls, &rot_ctrl_ops, V4L2_CID_HFLIP, 0, 1, 1, 0);
++	v4l2_ctrl_handler_init(&ctx->ctrls, 2);
 +	v4l2_ctrl_new_std(&ctx->ctrls, &rot_ctrl_ops, V4L2_CID_VFLIP, 0, 1, 1, 0);
-+	v4l2_ctrl_new_std(&ctx->ctrls, &rot_ctrl_ops, V4L2_CID_ROTATE, 0, 270, 90, 0);
++	v4l2_ctrl_new_std(&ctx->ctrls, &rot_ctrl_ops, V4L2_CID_ROTATE, 90, 270, 180, 90);
 +	ret = ctx->ctrls.error;
 +	if (ret)
 +		goto err;
@@ -669,9 +612,7 @@ index 0000000..5d6991b
 +	.owner		= THIS_MODULE,
 +	.open		= rot_open,
 +	.release	= rot_release,
-+	.poll		= v4l2_m2m_fop_poll,
 +	.unlocked_ioctl	= video_ioctl2,
-+	.mmap		= v4l2_m2m_fop_mmap,
 +};
 +
 +/* power. the parent, the MDSS, brings the power domain and the clock of the registers */
