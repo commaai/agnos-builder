@@ -4,8 +4,8 @@
 
 for d in usr etc opt; do
   if ! grep -q "^overlay /$d " /proc/mounts; then
-    # the merged directory gets this one's mode
-    install -d -m 755 /data/tmp/rootfs/$d /data/tmp/rootfs/$d.work
+    # the merged directory gets this one's owner and mode
+    install -d -o 0 -g 0 -m 755 /data/tmp/rootfs/$d /data/tmp/rootfs/$d.work
     mount -t overlay overlay -o lowerdir=/$d,upperdir=/data/tmp/rootfs/$d,workdir=/data/tmp/rootfs/$d.work /$d
   fi
 done
