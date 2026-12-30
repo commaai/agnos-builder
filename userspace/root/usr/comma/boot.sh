@@ -18,8 +18,8 @@ INIT_TIMEOUT=120
 PARTITION_TIMEOUT=5
 # above PARTITION_TIMEOUT, a mount still has to find its partition and maybe format it
 MOUNT_TIMEOUT=10
-# a driver that has its firmware probes in well under a second, and the ADSP and its sound card in ~1s
-DEVICE_TIMEOUT=10
+SOUND_TIMEOUT=20
+VIDEO_TIMEOUT=10
 
 RET=0
 PIDS=()
@@ -65,7 +65,7 @@ function wait_for {
   local start=$SECONDS timeout=$1
   shift
   until "$@"; do
-    (( SECONDS - start < timeout )) || { echo "gave up on: $*" >&2; return 1; }
+    (( SECONDS - start < timeout )) || { echo "gave up on: $*"; return 1; }
     sleep 0.01
   done
 }
@@ -167,84 +167,38 @@ function mount_home {
   mount -t overlay overlay -o lowerdir=/usr/default/home,upperdir=/rwtmp/home_upper,workdir=/rwtmp/home_work /home
 }
 
-# video_node <name>
-# prints the V4L2 node with that name. drivers register them in any order
-function video_node {
-  local d
-  for d in /sys/class/video4linux/video*; do
-    [ "$(< "$d/name")" = "$1" ] && { echo "/dev/${d##*/}"; return 0; }
-  done 2>/dev/null
-  return 1
-}
-
-# remoteproc_running <name>
-function remoteproc_running {
-  local d
-  for d in /sys/class/remoteproc/remoteproc*; do
-    [ "$(< "$d/name")" = "$1" ] && [ "$(< "$d/state")" = running ] && return 0
-  done 2>/dev/null
-  return 1
-}
-
-# there's no udev to load modules, so whichever job needs a device loads its driver. most drivers are
-# built in, but these load firmware as they probe, which would be before / or /firmware is mounted
-function start_vidc {
-  # the first open boots the video firmware from here
+function start_venus {
   wait_mount /firmware
-  modprobe msm_vidc
-  wait_for $DEVICE_TIMEOUT video_node msm_vidc_vdec > /dev/null
-  wait_for $DEVICE_TIMEOUT video_node msm_vidc_venc > /dev/null
-  # the driver always takes these two numbers, and openpilot opens these paths
-  mkdir -p /dev/v4l/by-path
-  ln -sf ../../video32 /dev/v4l/by-path/platform-aa00000.qcom_vidc-video-index0
-  ln -sf ../../video33 /dev/v4l/by-path/platform-aa00000.qcom_vidc-video-index1
-  chgrp video /dev/video32 /dev/video33
-  chmod 660 /dev/video32 /dev/video33
+  wait_for $VIDEO_TIMEOUT [ -e /dev/video33 ]
+  # opening the node boots the venus encoder
+  : < /dev/video33
 }
 
-function start_camera {
-  # its ICP firmware is in the rootfs, and only loads when camerad acquires the ICP
-  modprobe spectra_camera
-  local req sync
-  req=$(wait_for $DEVICE_TIMEOUT video_node cam-req-mgr)
-  sync=$(wait_for $DEVICE_TIMEOUT video_node cam_sync)
-  # camerad opens these paths, as udev named them on the downstream kernel
-  mkdir -p /dev/v4l/by-path
-  ln -sf "../../${req##*/}" /dev/v4l/by-path/platform-soc:qcom_cam-req-mgr-video-index0
-  ln -sf "../../${sync##*/}" /dev/v4l/by-path/platform-cam_sync-video-index0
-  chgrp video "$req" "$sync" /dev/media* /dev/v4l-subdev*
-  chmod 660 "$req" "$sync" /dev/media* /dev/v4l-subdev*
+function sound_card_ready {
+  amixer -D hw:0 controls 2>/dev/null | grep -q "SEC_MI2S_RX Audio Mixer MultiMedia1"
 }
 
 function start_sound {
   wait_mount /firmware
-  local card capture ret=0
+  local ret=0
+
+  # boots the ADSP. the card registers once its services are up
+  modprobe qcom_q6v5_pas
+  wait_for $SOUND_TIMEOUT sound_card_ready
+
+  amixer -D hw:0 -q cset "name='SEC_MI2S_RX Audio Mixer MultiMedia1'" 1
   if grep -q mici /sys/firmware/devicetree/base/model; then
-    card=commamici capture=SEC_MI2S_TX
+    amixer -D hw:0 -q cset "name='MultiMedia2 Mixer SEC_MI2S_TX'" 1
   else
-    card=commatizi capture=TERT_MI2S_TX
+    amixer -D hw:0 -q cset "name='MultiMedia2 Mixer TERT_MI2S_TX'" 1
   fi
 
-  # the ADSP boots in the background once its driver probes. its services come up with it, and
-  # the sound card registers once they have, so the card being there means sound is ready
-  modprobe qcom_q6v5_pas
-  wait_for $DEVICE_TIMEOUT remoteproc_running adsp
-  wait_for $DEVICE_TIMEOUT test -d "/proc/asound/$card"
-
-  # playback is MultiMedia1 (device 0), capture is MultiMedia2 (device 1)
-  amixer -c "$card" -q cset "name='SEC_MI2S_RX Audio Mixer MultiMedia1'" 1
-  amixer -c "$card" -q cset "name='MultiMedia2 Mixer $capture'" 1
-
   # mici has no amp config, and starting Python to find that out is most of this job
-  [ "$card" = commamici ] || /usr/local/venv/bin/python /usr/comma/sound/amplifier.py || ret=1
+  grep -q mici /sys/firmware/devicetree/base/model || /usr/local/venv/bin/python /usr/comma/sound/amplifier.py || ret=1
 
+  # sound is ready, let clients in
   find /dev/snd -maxdepth 1 -type c -exec chgrp audio {} + -exec chmod 660 {} +
   return $ret
-}
-
-function start_wifi {
-  # wlan0 only shows up once the modem is running, see qcom_wifi in services.sh
-  modprobe ath10k_snoc
 }
 
 function set_memory_limits {
@@ -331,23 +285,24 @@ function setup_devices {
     ret=1
   fi
 
+  # these drivers are modules, and there's no udev to load them
+  modprobe -a spectra_camera msm_vidc
+
   # on purpose, a device that shows up after this doesn't get its permissions, unless it's hotpluggable.
   # see "no late handling" at the top
   chgrp gpu /dev/dri/{card,renderD}* /dev/dma_heap/system
   # the 3X has no high speed UART
   local uart=()
   [ -e /dev/ttyHS0 ] && uart=(/dev/ttyHS*)
-  # sensord takes the IMU interrupt from the TLMM's character device
-  local tlmm
-  tlmm=$(basename /sys/bus/platform/devices/3400000.pinctrl/gpiochip*)
-  tlmm=/dev/$tlmm
   # /sys/class/gpio is for provisioning, it exports its pins as comma
-  chgrp gpio "$tlmm" /dev/i2c-* "${uart[@]}" /sys/class/gpio/{export,unexport}
+  chgrp gpio /dev/gpiochip* /dev/i2c-* "${uart[@]}" /sys/class/gpio/{export,unexport}
   chgrp input /dev/input/event*
+  chgrp video /dev/media* /dev/v4l-subdev* /dev/video*
   chgrp disk /dev/sd*
   chgrp dialout /dev/ttyMSM*
   chmod 660 /dev/dri/{card,renderD}* /dev/dma_heap/system \
-    "$tlmm" /dev/i2c-* "${uart[@]}" /sys/class/gpio/{export,unexport} \
+    /dev/gpiochip* /dev/i2c-* "${uart[@]}" /sys/class/gpio/{export,unexport} \
+    /dev/media* /dev/v4l-subdev* /dev/video* \
     /dev/sd* \
     /dev/ttyMSM*
   chmod 666 /dev/input/event* /dev/fuse /dev/net/tun /dev/spidev*
@@ -356,14 +311,14 @@ function setup_devices {
   # not every display and LED is on every device
   local attr video_attrs=()
   for attr in /sys/class/backlight/panel0-backlight/{brightness,bl_power} \
-      /sys/class/leds/led:torch_2/brightness; do
+      /sys/class/leds/led:{torch,switch}_2/brightness \
+      /sys/devices/platform/soc/soc:qcom,dsi-display@0/max_brightness_percent; do
     [ -e "$attr" ] && video_attrs+=("$attr")
   done
-  chgrp video "${video_attrs[@]}" /dev/video2  # the display's rotator
+  chgrp video "${video_attrs[@]}"
   chmod 664 "${video_attrs[@]}"
-  chmod 660 /dev/video2
 
-  mkdir -p /dev/disk/by-partlabel /dev/input/by-path
+  mkdir -p /dev/disk/by-partlabel /dev/input/by-path /dev/v4l/by-path
 
   local line path dev name
   for line in "${found[@]}"; do
@@ -373,9 +328,14 @@ function setup_devices {
     ln -sf "../../$dev" "/dev/disk/by-partlabel/$name"
   done
 
-  # input devices can enumerate in any order
+  # the touchscreen and cameras can enumerate in any order
   path=$(ls -d /sys/bus/platform/devices/894000.i2c/i2c-*/*/input/input*/event*)
   ln -sf "../${path##*/}" /dev/input/by-path/platform-894000.i2c-event
+  path=$(ls -d /sys/devices/platform/soc@0/soc@0:qcom,cam-req-mgr/video4linux/video*)
+  ln -sf "../../${path##*/}" /dev/v4l/by-path/platform-soc:qcom_cam-req-mgr-video-index0
+  path=$(ls -d /sys/devices/platform/cam_sync/video4linux/video*)
+  ln -sf "../../${path##*/}" /dev/v4l/by-path/platform-cam_sync-video-index0
+  ln -sf ../../video33 /dev/v4l/by-path/platform-aa00000.qcom_vidc-video-index1
 
   return $ret
 }
@@ -437,10 +397,8 @@ run_init mount_cache
 run_init mount_tmp
 run_init mount_var
 run_init mount_home
-run_init start_vidc
-run_init start_camera
+run_init start_venus
 run_init start_sound
-run_init start_wifi
 run_init set_memory_limits
 run_init set_cpu_limits
 run_init set_ulimits

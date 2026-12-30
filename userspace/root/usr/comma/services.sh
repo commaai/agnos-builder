@@ -151,6 +151,11 @@ function before_ssh {
   ssh-keygen -A -f /data
 }
 
+# in the background, if it hangs that mustn't stop the modem
+function before_qcom_wifi {
+  modprobe ath10k_snoc &
+}
+
 function before_lte { /usr/comma/lte/lte.sh start; }
 function after_lte { timeout 5 /usr/comma/lte/lte.sh stop; }
 
