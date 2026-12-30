@@ -123,7 +123,9 @@ class TestAgnos(unittest.TestCase):
 
   def test_services_running(self):
     # started by params, not on every device, stopped by the rack, and done once the clock is right
-    skip = {"ssh", "adbd", "power_drop_monitor", "brightnessd", "param_watcher", "timesync"}
+    skip = {"ssh", "adbd", "power_drop_monitor", "param_watcher", "timesync"}
+    if "mici" in read("/sys/firmware/devicetree/base/model"):
+      skip.add("brightnessd")
     log = read_log()
     for name in set(glob.glob("*", root_dir="/etc/service")) - skip:
       with self.subTest(service=name):
