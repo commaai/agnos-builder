@@ -16,7 +16,7 @@ Signed-off-by: Adeeb Shihadeh <adeeb@comma.ai>
  1 file changed, 15 insertions(+)
 
 diff --git a/drivers/input/touchscreen/edt-ft5x06.c b/drivers/input/touchscreen/edt-ft5x06.c
-index 7aa8ca06d6..d4df2b955e 100644
+index d6c3d033b8..4ce7c0c0de 100644
 --- a/drivers/input/touchscreen/edt-ft5x06.c
 +++ b/drivers/input/touchscreen/edt-ft5x06.c
 @@ -146,6 +146,7 @@ struct edt_ft5x06_ts_data {

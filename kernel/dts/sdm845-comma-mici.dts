@@ -85,7 +85,7 @@
 
 &i2c5 {
 	touchscreen@38 {
-		compatible = "focaltech,ft3168";
+		compatible = "focaltech,ft3168", "focaltech,ft6236";
 		reg = <0x38>;
 
 		interrupts-extended = <&tlmm 125 IRQ_TYPE_EDGE_FALLING>;
