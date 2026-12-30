@@ -129,6 +129,11 @@ function mount_data {
   # the rootfs symlinks /etc paths to these
   mkdir -p /data/etc/netplan /data/etc/NetworkManager/system-connections /data/ssh /data/tmp
   chown comma: /data/ssh /data/tmp
+  # some 3X panels have their color calibration in the touch controller. raylib looks for it here,
+  # and at 4.9's sysfs path
+  local cal=/data/misc/display/color_cal/color_cal
+  mkdir -p "${cal%/*}"
+  [ -e $cal ] || ln -sf /sys/bus/i2c/devices/2-0017/color_cal $cal
 }
 
 function mount_cache {
