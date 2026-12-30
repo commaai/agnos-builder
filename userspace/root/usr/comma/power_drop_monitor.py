@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 import ctypes
+import glob
 import os
 import time
 import smbus2
@@ -8,17 +9,18 @@ import datetime
 
 ALERT_VOLTAGE_THRESHOLD_mV = 4000
 
-POWER_ALERT_GPIO_PIN = 1264
 INA231_BUS = 0
 INA231_ADDRESS = 0x40
 INA231_MASK_REG = 0x06
 INA231_LIMIT_REG = 0x07
 INA231_MASK_CONFIG = (1 << 12) # Bus undervoltage, not latching
 INA231_BUS_VOLTAGE_LSB_mV = 1.25
-VOLTAGE_FILE = "/sys/class/hwmon/hwmon1/in1_input"
+INA231_HWMON, = glob.glob(f"/sys/bus/i2c/devices/{INA231_BUS}-{INA231_ADDRESS:04x}/hwmon/hwmon*")
+VOLTAGE_FILE = f"{INA231_HWMON}/in1_input"
 PARAM_FILE = "/data/params/d/LastPowerDropDetected"
 
-alert_pin_base = f"/sys/class/gpio/gpio{POWER_ALERT_GPIO_PIN}/"
+# the only pin that boot.sh exports of the PM8998, the PMIC at address 0. its number depends on the kernel
+alert_pin_base, = (p for p in glob.glob("/sys/class/gpio/gpio[0-9]*") if "@0:" in os.path.realpath(p))
 
 def set_screen_power(on):
   with open("/sys/class/backlight/panel0-backlight/bl_power", "w") as f:
@@ -49,7 +51,7 @@ def read_voltage_mV():
     return int(f.read().strip())
 
 def read_current_mA():
-  with open("/sys/class/hwmon/hwmon1/curr1_input", "r") as f:
+  with open(f"{INA231_HWMON}/curr1_input", "r") as f:
     return int(f.read().strip())
 
 def update_param(stage, v_initial, i_initial, v_final, i_final):
