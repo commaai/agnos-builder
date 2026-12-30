@@ -1,7 +1,4 @@
-[submodule "agnos-kernel-sdm845"]
-  path = agnos-kernel-sdm845
-  url = ../../commaai/agnos-kernel-sdm845.git
-[submodule "kernel/linux"]
-  path = kernel/linux
+[submodule "linux"]
+  path = linux
   url = ../../commaai/linux.git
   shallow = true

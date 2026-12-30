@@ -41,16 +41,16 @@ trap "echo \"Cleaning up container:\"; \
 docker container rm -f $CONTAINER_ID" EXIT
 
 # Clone kernel if not done already
-if git submodule status --cached kernel/linux agnos-kernel-sdm845/ | grep "^-"; then
-  echo "Cloning kernel/linux and agnos-kernel-sdm845"
-  git submodule update --init --depth 1 kernel/linux agnos-kernel-sdm845
+if git submodule status --cached linux/ | grep "^-"; then
+  echo "Cloning linux"
+  git submodule update --init --depth 1 linux
 fi
 
 # Reproducible: the date of the kernel's commit
-export KBUILD_BUILD_TIMESTAMP="$(git -C kernel/linux log -1 --format=%cd)"
+export KBUILD_BUILD_TIMESTAMP="$(git -C linux log -1 --format=%cd)"
 
 build_kernel() {
-  cd kernel/linux
+  cd linux
 
   # Build parameters
   ARCH=$(uname -m)
@@ -84,7 +84,7 @@ build_kernel() {
   # The bootloader picks the one whose qcom,board-id matches the device
   mkdir -p $TMP_DIR
   cd $TMP_DIR
-  BOOT_DIR=$DIR/kernel/linux/out/arch/arm64/boot
+  BOOT_DIR=$DIR/linux/out/arch/arm64/boot
   perl -e 'print "UNCOMPRESSED_IMG", pack("V", -s shift)' $BOOT_DIR/Image > Image-dtb
   cat $BOOT_DIR/Image $BOOT_DIR/dts/qcom/sdm845-comma-{mici,tizi}.dtb >> Image-dtb
 
@@ -111,7 +111,7 @@ build_kernel() {
   # Copy to output dir
   mkdir -p $OUTPUT_DIR
   mv $BOOT_IMG $OUTPUT_DIR/
-  cd $DIR/kernel/linux
+  cd $DIR/linux
 
   echo "-- Install kernel UAPI headers --"
   rm -rf $OUTPUT_DIR/linux-headers
@@ -121,23 +121,6 @@ build_kernel() {
   rm -rf $OUTPUT_DIR/kernel-modules
   export INSTALL_MOD_PATH=$OUTPUT_DIR/kernel-modules
   make modules_install O=out
-
-  # The camera and video drivers are the 4.9 kernel's, built out of tree with their own UAPI headers
-  cd $DIR/agnos-kernel-sdm845
-  cp -r drivers/media/platform/msm/{camera,vidc} $TMP_DIR
-  cp include/media/msm_vidc.h $TMP_DIR/vidc
-  cd include/uapi
-  UAPI="$(echo media/{cam_{cpas,defs,icp,isp,isp_ife,isp_vfe,req_mgr,sensor,sync},msm_camsensor_sdk,msm_media_info,msm_vidc}.h) linux/msm_vidc_v4l2.h"
-  cp --parents $UAPI $OUTPUT_DIR/linux-headers/include
-  for driver in camera vidc; do
-    mkdir $TMP_DIR/$driver/uapi
-    cp --parents $UAPI $TMP_DIR/$driver/uapi
-    make -C $DIR/kernel/linux -j$(nproc --all) O=out M=$TMP_DIR/$driver modules
-    make -C $DIR/kernel/linux O=out M=$TMP_DIR/$driver modules_install
-  done
-
-  # The names msm_vidc adds to V4L2 come with the standard headers, as on the 4.9 kernel
-  echo "#include <linux/msm_vidc_v4l2.h>" | tee -a $OUTPUT_DIR/linux-headers/include/linux/{v4l2-controls,videodev2}.h
 }
 
 # Run build_kernel in container

@@ -14,6 +14,5 @@ output/*
 !output/kernel-modules/
 !output/kernel-modules/**
 edk2_tici/
-agnos-kernel-sdm845/
-kernel/
+linux/
 .git
