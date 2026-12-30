@@ -46,9 +46,6 @@ if git submodule status --cached linux/ | grep "^-"; then
   git submodule update --init --depth 1 linux
 fi
 
-# Reproducible: the date of the kernel's commit
-export KBUILD_BUILD_TIMESTAMP="$(git -C linux log -1 --format=%cd)"
-
 build_kernel() {
   cd linux
 
@@ -119,4 +116,4 @@ build_kernel() {
 }
 
 # Run build_kernel in container
-docker exec -u $(id -nu) -e KBUILD_BUILD_TIMESTAMP $CONTAINER_ID bash -c "set -e; export DEFCONFIG=$DEFCONFIG DIR=$DIR TOOLS=$TOOLS TMP_DIR=$TMP_DIR OUTPUT_DIR=$OUTPUT_DIR BOOT_IMG=$BOOT_IMG; $(declare -f build_kernel); build_kernel"
+docker exec -u $(id -nu) $CONTAINER_ID bash -c "set -e; export DEFCONFIG=$DEFCONFIG DIR=$DIR TOOLS=$TOOLS TMP_DIR=$TMP_DIR OUTPUT_DIR=$OUTPUT_DIR BOOT_IMG=$BOOT_IMG; $(declare -f build_kernel); build_kernel"

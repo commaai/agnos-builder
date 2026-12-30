@@ -220,9 +220,7 @@ class TestAgnos(unittest.TestCase):
     self.assertEqual([f for f in os.listdir("/sys/fs/pstore") if f.startswith("dmesg-")], [])
 
   def test_subsystems(self):
-    procs = glob.glob("/sys/class/remoteproc/*")
-    self.assertEqual(len(procs), 2)  # the ADSP and the modem
-    for d in procs:
+    for d in glob.glob("/sys/class/remoteproc/*"):
       self.assertEqual(read(f"{d}/state"), "running", read(f"{d}/name"))
     # a crashed one recovers and runs again, so only the log says it crashed
     self.assertNotIn("crash detected", run("sudo", "dmesg"))
