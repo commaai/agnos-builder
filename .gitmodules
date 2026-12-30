@@ -1,4 +1,3 @@
 [submodule "linux"]
   path = linux
   url = ../../commaai/linux.git
-  shallow = true

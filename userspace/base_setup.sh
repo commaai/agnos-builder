@@ -65,7 +65,6 @@ apt-get install --no-install-recommends -yq \
     tmux \
     usbutils \
     vim \
-    wireless-regdb \
     wpasupplicant
 
 # Create the privileged user and hardware access groups.
