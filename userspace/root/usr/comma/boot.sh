@@ -208,6 +208,9 @@ function set_memory_limits {
   # a process exiting with thousands of threads stalls the whole SoC, ~8 ms per 1000. the
   # background peaks under 100 tasks
   echo 512 > /sys/fs/cgroup/background/pids.max
+  # any value makes the kernel kill something once the file cache is gone, instead of stalling for minutes. 10 and more
+  # also kills while there still is memory
+  echo 1 > /sys/kernel/mm/lru_gen/min_ttl_ms
 }
 
 function set_cpu_limits {
