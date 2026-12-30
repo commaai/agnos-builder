@@ -8,7 +8,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     python3 \
     build-essential \
-    gcc-aarch64-linux-gnu \
+    $([ "$(uname -m)" = aarch64 ] || echo gcc-aarch64-linux-gnu) \
     bison \
     flex \
     git \

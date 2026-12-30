@@ -315,7 +315,7 @@ function setup_devices {
   local ret=0
   trap 'ret=1' ERR
 
-  # rmtfs serves the EFS partitions to the modem. the others are for the updater, reset and hardware.h
+  # modemst1 to fsg are for rmtfs, the others for the updater, reset and hardware.h
   local parts=(modemst1 modemst2 fsc fsg persist ssd userdata {abl,aop,boot,devcfg,system,xbl,xbl_config}_{a,b})
   local pattern
   pattern="^PARTNAME=($(IFS='|'; echo "${parts[*]}"))\$"
@@ -369,7 +369,8 @@ function setup_devices {
   for line in "${found[@]}"; do
     IFS== read -r path name <<< "$line"
     dev=${path%/uevent:PARTNAME}
-    ln -sf "../../${dev##*/}" "/dev/disk/by-partlabel/$name"
+    dev=${dev##*/}
+    ln -sf "../../$dev" "/dev/disk/by-partlabel/$name"
   done
 
   # input devices can enumerate in any order
