@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Andrei Radulescu <andi.radulescu@gmail.com>
+Date: Sat, 19 Sep 2026 13:43:26 +0300
+Subject: [PATCH] ASoC: qcom: don't take the secondary MI2S capture for
+ SoundWire
+
+SECONDARY_MI2S_TX is 19 in the Q6DSP DAI namespace, the same numeric value
+as LPASS_CDC_DMA_TX3 in the DSP-bypass namespace of the SC7280. The shared
+SoundWire helper takes both for SoundWire, and dereferences the missing DAI
+operations of the comma four's SPDIF capture codec. Leave out the SC7280's.
+
+Accept secondary MI2S capture in hw_params along with playback.
+
+This is local to AGNOS, it breaks the SC7280.
+
+Signed-off-by: Adeeb Shihadeh <adeeb@comma.ai>
+---
+ sound/soc/qcom/sdm845.c | 1 +
+ sound/soc/qcom/sdw.c    | 1 -
+ 2 files changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/sound/soc/qcom/sdm845.c b/sound/soc/qcom/sdm845.c
+index a777b3b837..021c2169d8 100644
+--- a/sound/soc/qcom/sdm845.c
++++ b/sound/soc/qcom/sdm845.c
+@@ -212,6 +212,7 @@ static int sdm845_snd_hw_params(struct snd_pcm_substream *substream,
+ 		break;
+ 	case QUATERNARY_MI2S_RX:
+ 	case SECONDARY_MI2S_RX:
++	case SECONDARY_MI2S_TX:
+ 		break;
+ 	default:
+ 		pr_err("%s: invalid dai id 0x%x\n", __func__, cpu_dai->id);
+diff --git a/sound/soc/qcom/sdw.c b/sound/soc/qcom/sdw.c
+index 6576b47a4c..9d319b1a98 100644
+--- a/sound/soc/qcom/sdw.c
++++ b/sound/soc/qcom/sdw.c
+@@ -39,7 +39,6 @@ static bool qcom_snd_is_sdw_dai(int id)
+ 	/* DSP Bypass usecase, cpu dai index overlaps with DSP dai ids,
+ 	 * DO NOT MERGE into top switch case */
+ 	switch (id) {
+-	case LPASS_CDC_DMA_TX3:
+ 	case LPASS_CDC_DMA_RX0:
+ 		return true;
+ 	default:
