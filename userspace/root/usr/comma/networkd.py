@@ -453,6 +453,7 @@ class Networkd:
     self.networks: list[tuple[str, ...]] = []
     self.next_start = 0.
     self.last_scan = 0.
+    self.wanted: tuple[str, bool] | None = None  # the hotspot that's up. Unlike self.hotspot, it survives wpa_supplicant
 
     SOCKET.unlink(missing_ok=True)
     self.server = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -529,7 +530,9 @@ class Networkd:
 
   def wifi(self):
     ctrl = self.ctrl
+    ctrl.sock.settimeout(5 if self.hotspot is None else 15)  # when a client of the hotspot leaves, the driver waits up to 5 s for its packets
     status = ctrl.status()
+    ctrl.sock.settimeout(5)
     events, ctrl.unread = ctrl.unread, []  # events come before the STATUS reply
     now = time.monotonic()
     state = status.get("wpa_state")
@@ -554,6 +557,7 @@ class Networkd:
       saved.address = dhcp.bound
     if up and ap and self.hotspot is not None and (self.dnsmasq is None or self.dnsmasq.poll() is not None):
       self.dnsmasq = start_hotspot(self.hotspot[1])
+      self.wanted = self.hotspot
 
     self.ip = HOTSPOT_IP if self.dnsmasq is not None else dhcp.bound if dhcp is not None else ""
     self.metered = int(status.get("id_str") or 0)
@@ -599,7 +603,7 @@ class Networkd:
     if self.temporary is not None:
       self.ctrl.request(f"REMOVE_NETWORK {self.temporary}")
       self.network = "?"  # the next one may get the same id, and be up at once
-    self.attempt = self.hotspot = self.temporary = None
+    self.attempt = self.hotspot = self.temporary = self.wanted = None
     self.enable_at = float("inf")
     if enable:
       self.ctrl.ok("ENABLE_NETWORK all")
@@ -697,6 +701,8 @@ class Networkd:
       return
     client.seen += 1
     name, *args = json.loads(data)
+    if name in ("hotspot", "connect", "activate"):
+      self.wanted = None  # before it's done: that may fail
     if name == "active":
       client.active = args[0]
       if client.active and self.running:
@@ -734,6 +740,9 @@ class Networkd:
         if not self.running and time.monotonic() > self.next_start:
           self.next_start = time.monotonic() + 1
           self.start_supplicant()
+          if self.wanted is not None:
+            wanted, self.wanted = self.wanted, None  # one try, until it's up again
+            self.do_hotspot(True, *wanted)
         if self.running:
           self.wifi()
       except (OSError, ValueError) as e:
