@@ -12,6 +12,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     python2 \
     build-essential \
+    $([ "$(uname -m)" = aarch64 ] || echo gcc-aarch64-linux-gnu) \
     libssl-dev \
     bc \
     python-is-python2 \

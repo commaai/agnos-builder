@@ -21,7 +21,8 @@ git clone https://github.com/commaai/agnos-builder.git
 
 cd agnos-builder
 git submodule update --init agnos-kernel-sdm845
-./tools/extract_tools.sh
+git lfs install
+git lfs pull
 ```
 
 ### Building
