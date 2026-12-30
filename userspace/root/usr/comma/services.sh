@@ -102,8 +102,6 @@ function rsyslog_hangs {
 }
 
 function before_magic {
-  # for the screen calibration, see magic.py
-  install -d -o comma -g comma /run/panel-firmware
   # below 0, so the kernel's OOM killer prefers everything else
   echo -500 > /proc/self/oom_score_adj
 }
@@ -149,6 +147,11 @@ function after_adbd { [ -z "$(cat $GADGET/UDC)" ] || echo "" > $GADGET/UDC; }
 function before_ssh {
   mkdir -p /data/etc/ssh /run/sshd
   ssh-keygen -A -f /data
+}
+
+# in the background, if it hangs that mustn't stop the modem
+function before_qcom_wifi {
+  modprobe ath10k_snoc &
 }
 
 function before_lte { /usr/comma/lte/lte.sh start; }

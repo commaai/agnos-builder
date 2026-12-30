@@ -5,7 +5,10 @@ import time
 # limit display brightness with display uptime to prevent burn in
 
 BL_OFF = 4
-BACKLIGHT = "/sys/class/backlight/panel0-backlight"
+BL_POWER_PATH = "/sys/class/backlight/panel0-backlight/bl_power"
+BRIGHTNESS_PATH = "/sys/class/backlight/panel0-backlight/brightness"
+ACTUAL_BRIGHTNESS_PATH = "/sys/class/backlight/panel0-backlight/actual_brightness"
+MAX_BRIGHTNESS_PATH = "/sys/class/backlight/panel0-backlight/max_brightness"
 
 MAX_PERCENT = 90
 MIN_PERCENT = 30
@@ -21,21 +24,15 @@ def read(path: str) -> int:
 
 if __name__ == "__main__":
   last_off_ts = time.monotonic()
-  actual = None
-  poller = select.poll()
   while True:
     try:
-      if actual is None:
-        # The backlight core notifies actual_brightness on every brightness
-        # write, so a write above the cap is undone right away.
-        actual = open(f"{BACKLIGHT}/actual_brightness")
-        poller.register(actual, select.POLLPRI | select.POLLERR)
+      # the kernel notifies this file's readers of every brightness write
+      actual = open(ACTUAL_BRIGHTNESS_PATH)
+      actual.read()
 
       # sample brightness and backlight power
-      actual.seek(0)
-      actual.read()
-      bl_power = read(f"{BACKLIGHT}/bl_power")
-      brightness = read(f"{BACKLIGHT}/brightness")
+      bl_power = read(BL_POWER_PATH)
+      brightness = read(BRIGHTNESS_PATH)
       if bl_power == BL_OFF or brightness == 0:
         last_off_ts = time.monotonic()
 
@@ -44,13 +41,12 @@ if __name__ == "__main__":
       clipped_perc = MAX_PERCENT - (HOURLY_PERC_DECREASE*uptime_hours)
       clipped_perc = int(max(min(clipped_perc, MAX_PERCENT), MIN_PERCENT))
 
-      # the kernel has no brightness cap, so lower the brightness directly
-      max_brightness = read(f"{BACKLIGHT}/max_brightness") * clipped_perc // 100
+      # the kernel has no cap, so undo a write above it right away
+      max_brightness = read(MAX_BRIGHTNESS_PATH) * clipped_perc // 100
       if brightness > max_brightness:
-        with open(f"{BACKLIGHT}/brightness", 'w') as f:
+        with open(BRIGHTNESS_PATH, 'w') as f:
           f.write(f"{max_brightness}\n")
+
+      select.select([], [], [actual], 5)
     except Exception:
       time.sleep(5)
-      continue
-
-    poller.poll(5000)

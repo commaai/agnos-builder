@@ -176,7 +176,7 @@ def boot_slot():
   raise ValueError('no boot slot in kernel command line')
 
 
-def open_ufs(stack):
+def open_ufs_sg(stack):
   bsg, = Path('/dev/bsg').glob('ufs-bsg*')
   return stack.enter_context(open(bsg, 'r+b', buffering=0))
 
@@ -222,7 +222,7 @@ def change_slot(command, slot):
       if required not in partitions:
         raise ValueError(f'missing partition {required}')
     if command == 'set_active':
-      ufs = open_ufs(stack)
+      ufs = open_ufs_sg(stack)
       if query_lun(ufs) not in (1, 2):
         raise ValueError('invalid UFS boot LUN')
       other = 'b' if slot == 'a' else 'a'
