@@ -13,59 +13,19 @@
 
 	thermal-zones {
 		intake-thermal {
-			polling-delay-passive = <1000>;
-			polling-delay = <0>;
 			thermal-sensors = <&pm8998_adc_tm 0>;
-
-			trips {
-				intake-alert {
-					temperature = <125000>;
-					hysteresis = <10000>;
-					type = "passive";
-				};
-			};
 		};
 
 		exhaust-thermal {
-			polling-delay-passive = <1000>;
-			polling-delay = <0>;
 			thermal-sensors = <&pm8998_adc_tm 1>;
-
-			trips {
-				exhaust-alert {
-					temperature = <125000>;
-					hysteresis = <10000>;
-					type = "passive";
-				};
-			};
 		};
 
 		bottom-soc-thermal {
-			polling-delay-passive = <1000>;
-			polling-delay = <0>;
 			thermal-sensors = <&pm8998_adc_tm 2>;
-
-			trips {
-				bottom-soc-alert {
-					temperature = <125000>;
-					hysteresis = <10000>;
-					type = "passive";
-				};
-			};
 		};
 
 		gnss-thermal {
-			polling-delay-passive = <1000>;
-			polling-delay = <0>;
 			thermal-sensors = <&pm8998_adc_tm 3>;
-
-			trips {
-				gnss-alert {
-					temperature = <125000>;
-					hysteresis = <10000>;
-					type = "passive";
-				};
-			};
 		};
 	};
 };
