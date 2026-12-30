@@ -11,7 +11,7 @@ git sparse-checkout set main/musl
 git checkout -q FETCH_HEAD
 cd main/musl
 cp /tmp/agnos/musl-*.patch .
-sed -i 's/^\tldconfig$/\tmusl-prefer-ipv4.patch\n\tmusl-stdio-write.patch\n&/' APKBUILD
+sed -i 's/^\tldconfig$/\tmusl-prefer-ipv4.patch\n\tmusl-sched.patch\n\tmusl-stdio-write.patch\n&/' APKBUILD
 abuild-keygen -an
 cp ~/.config/abuild/*.pub /etc/apk/keys
 abuild -F checksum

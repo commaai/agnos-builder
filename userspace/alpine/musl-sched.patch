@@ -1,0 +1,30 @@
+musl doesn't have these on purpose: Linux sets the scheduler of a thread, POSIX wants the whole process.
+openpilot uses them for its realtime priorities, make them do the same as in glibc.
+--- a/src/sched/sched_getparam.c
++++ b/src/sched/sched_getparam.c
+@@ -6,3 +6,3 @@
+ {
+-	return __syscall_ret(-ENOSYS);
++	return syscall(SYS_sched_getparam, pid, param);
+ }
+--- a/src/sched/sched_getscheduler.c
++++ b/src/sched/sched_getscheduler.c
+@@ -6,3 +6,3 @@
+ {
+-	return __syscall_ret(-ENOSYS);
++	return syscall(SYS_sched_getscheduler, pid);
+ }
+--- a/src/sched/sched_setparam.c
++++ b/src/sched/sched_setparam.c
+@@ -6,3 +6,3 @@
+ {
+-	return __syscall_ret(-ENOSYS);
++	return syscall(SYS_sched_setparam, pid, param);
+ }
+--- a/src/sched/sched_setscheduler.c
++++ b/src/sched/sched_setscheduler.c
+@@ -6,3 +6,3 @@
+ {
+-	return __syscall_ret(-ENOSYS);
++	return syscall(SYS_sched_setscheduler, pid, sched, param);
+ }
