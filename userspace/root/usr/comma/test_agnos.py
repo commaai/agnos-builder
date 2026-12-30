@@ -231,11 +231,6 @@ class TestAgnos(unittest.TestCase):
   def test_wifi(self):
     self.assertTrue(wait_for(lambda: os.path.exists("/sys/class/net/wlan0"), 20))
 
-  def test_watchdog(self):
-    wd = "/sys/class/watchdog/watchdog0"
-    for name, value in {"state": "active", "timeout": "30", "pretimeout": "10", "pretimeout_governor": "panic"}.items():
-      self.assertEqual(read(f"{wd}/{name}"), value, name)
-
   def test_boot_slot(self):
     with open("/proc/cmdline") as f:
       slot = f.read().split("androidboot.slot_suffix=")[1].split()[0]

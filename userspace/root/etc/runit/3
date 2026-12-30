@@ -11,10 +11,7 @@ for _ in {1..90}; do
   sv status /etc/service/* | grep -qE '^(run|finish):' || break
   sleep 0.1
 done
-# most of the writing, while the watchdog is still fed. sync can't be killed, so a limit for storage that hangs
-read -r -t 60 < <(sync) || true
 # ssh sessions, and anything else that isn't a service
-# the watchdog's feeder too, so from here on a hang resets the device
 kill -TERM -1
 sleep 0.5
 kill -KILL -1

@@ -673,22 +673,6 @@
 	};
 };
 
-/*
- * TZ on these devices does not reset on an APSS watchdog bite: with SDI
- * disabled it parks the CPU that takes the bite, otherwise it goes to
- * ramdump. Use the PMIC watchdog, whose bite resets the PMIC directly.
- */
-&{/soc@0/watchdog@17980000} {
-	status = "disabled";
-};
-
-&pm8998_pon {
-	watchdog {
-		compatible = "qcom,pm8916-wdt";
-		interrupts = <0x0 0x8 6 IRQ_TYPE_EDGE_RISING>;
-	};
-};
-
 &sound {
 	compatible = "qcom,sdm845-sndcard";
 	pinctrl-names = "default";
