@@ -749,7 +749,8 @@
 	status = "okay";
 
 	panda_spi: spidev@0 {
-		compatible = "commaai,panda";
+		/* any device that spidev binds to: the panda isn't in its list */
+		compatible = "commaai,panda", "lwn,bk4";
 		spi-max-frequency = <50000000>;
 		reg = <0>;
 	};
