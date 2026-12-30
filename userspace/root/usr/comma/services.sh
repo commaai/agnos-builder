@@ -102,6 +102,11 @@ function rsyslog_hangs {
 }
 
 function before_magic {
+  # debugfs is root only, so this hands magic the screen calibration node as fd 3. not every panel has it
+  local node=/sys/kernel/debug/dsi_dwo_video_display/mipi_command
+  if [ -e "$node" ] && exec 3<> "$node"; then
+    export LISTEN_FDS=1 LISTEN_FDNAMES=mipi_command
+  fi
   # below 0, so the kernel's OOM killer prefers everything else
   echo -500 > /proc/self/oom_score_adj
 }

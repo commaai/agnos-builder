@@ -281,7 +281,7 @@ class TestAgnos(unittest.TestCase):
       # never skip this: every device must have its factory calibration, /persist/comma/dwo_gamma_curves
       self.assertTrue("Successfully setup screen calibration" in log, "magic didn't set the gamma curves")
     else:
-      self.skipTest("the 3X's color correction needs the downstream display driver")
+      self.assertTrue("Successfully setup color correction" in log, "magic didn't set the color correction")
 
   def test_python_packages_import(self):
     mods = set()
