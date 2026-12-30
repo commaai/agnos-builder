@@ -7,7 +7,7 @@ DRM_DEVICE = "/dev/dri/card0"
 BACKGROUND = "/usr/comma/bg.png"
 GAMMA_CURVES_FILE = "/persist/comma/dwo_gamma_curves"
 # the panel driver loads this as /lib/firmware/comma/dwo-do0200fat07-gamma.bin the first time it powers on
-GAMMA_FIRMWARE = "/run/panel-firmware/dwo-do0200fat07-gamma.bin"
+GAMMA_FIRMWARE = "/tmp/dwo-do0200fat07-gamma.bin"
 
 def power_screen():
   try:
