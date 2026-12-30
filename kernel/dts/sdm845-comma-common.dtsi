@@ -680,32 +680,6 @@
 };
 
 &tlmm {
-	/*
-	 * The lines userspace drives, named as in openpilot's GPIO class
-	 * (common/hardware/comma/pins.py). Look them up by name (libgpiod)
-	 * instead of by number: sysfs numbers depend on probe order.
-	 */
-	gpio-line-names =
-		/*   0 */ "", "", "", "", "", "", "", "",
-		/*   8 */ "", "", "", "", "", "", "", "",
-		/*  16 */ "", "", "", "", "", "", "", "",
-		/*  24 */ "", "", "", "", "", "", "HUB_RST_N", "",
-		/*  32 */ "UBLOX_RST_N", "UBLOX_SAFEBOOT_N", "GNSS_PWR_EN", "", "", "", "", "",
-		/*  40 */ "", "STM_PWR_EN_N", "", "", "", "", "", "",
-		/*  48 */ "", "SOM_ST_IO", "LTE_RST_N", "", "LTE_BOOT", "", "", "",
-		/*  56 */ "", "", "", "", "", "", "", "",
-		/*  64 */ "", "", "", "", "", "", "", "",
-		/*  72 */ "", "", "", "", "", "", "", "",
-		/*  80 */ "", "", "", "", "LSM_INT", "", "", "",
-		/*  88 */ "", "", "", "", "", "", "", "",
-		/*  96 */ "", "", "", "", "", "", "", "",
-		/* 104 */ "", "", "", "", "", "", "", "",
-		/* 112 */ "", "", "", "", "LTE_PWRKEY", "", "", "",
-		/* 120 */ "", "", "", "", "STM_RST_N", "", "", "",
-		/* 128 */ "", "", "", "", "", "", "STM_BOOT0", "",
-		/* 136 */ "", "", "", "", "", "", "", "",
-		/* 144 */ "", "", "", "", "", "";
-
 	sec_mi2s_active: sec-mi2s-active-state {
 		pins = "gpio80", "gpio81", "gpio82", "gpio83";
 		function = "sec_mi2s";
