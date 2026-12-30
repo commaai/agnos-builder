@@ -53,17 +53,6 @@
 		#sound-dai-cells = <0>;
 	};
 
-	/*
-	 * There is no battery: VBAT is a rail on the SoM regulated from the
-	 * main supply. When the charger takes power from USB, it runs with the
-	 * float voltage and fast charge current stock uses.
-	 */
-	vbat: battery {
-		compatible = "simple-battery";
-		voltage-max-design-microvolt = <4350000>;
-		constant-charge-current-max-microamp = <2000000>;
-	};
-
 	lcd3v3: lcd3v3 {
 		compatible = "regulator-fixed";
 		regulator-name = "lcd3v3";
@@ -566,17 +555,6 @@
 
 &mss_pil {
 	firmware-name = "mba.mbn", "modem.mdt";
-
-	status = "okay";
-};
-
-/*
- * The PMI8998 charger is the only writer of the input suspend bits. It also
- * suspends USBIN while the Type-C port below sources VBUS, so the charger
- * doesn't draw from its own boost.
- */
-&pmi8998_charger {
-	monitored-battery = <&vbat>;
 
 	status = "okay";
 };

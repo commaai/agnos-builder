@@ -8,16 +8,20 @@ differences taken from the downstream SMB2 driver: the current limit
 uses 250 mA steps from 250 mA to 2 A, and the buck-boost "1 in 8" mode
 is halted while sourcing VBUS (a SEC_ACCESS protected register).
 
+There is no charger driver on comma's devices, so also do the two things it
+would do for this: keep the USB input suspended, and select the slow soft
+start.
+
 Signed-off-by: Adeeb Shihadeh <adeeb@comma.ai>
 ---
- drivers/regulator/qcom_usb_vbus-regulator.c | 68 +++++++++++++++++++++
- 1 file changed, 68 insertions(+)
+ drivers/regulator/qcom_usb_vbus-regulator.c |  101 +++++++++++++++++++++++++++
+ 1 file changed, 101 insertions(+)
 
 diff --git a/drivers/regulator/qcom_usb_vbus-regulator.c b/drivers/regulator/qcom_usb_vbus-regulator.c
-index 9aea688762..19adb2fcb5 100644
+index 9aea688..f06d013 100644
 --- a/drivers/regulator/qcom_usb_vbus-regulator.c
 +++ b/drivers/regulator/qcom_usb_vbus-regulator.c
-@@ -19,6 +19,10 @@
+@@ -19,6 +19,16 @@
  #define OTG_CURRENT_LIMIT_MASK		GENMASK(2, 0)
  #define OTG_CFG				0x53
  #define OTG_EN_SRC_CFG			BIT(1)
@@ -25,10 +29,16 @@ index 9aea688762..19adb2fcb5 100644
 +#define ENG_BUCKBOOST_HALT1_8_MODE	BIT(0)
 +#define SEC_ACCESS			0xd0
 +#define SEC_ACCESS_UNLOCK		0xa5
++#define USBIN_CMD_IL			0x240
++#define USBIN_SUSPEND			BIT(0)
++#define DC_ENG_SSUPPLY_CFG2		0x3c1
++#define OTG_SS_MASK			GENMASK(2, 0)
++#define OTG_SS_SLOW			0x3
++#define DCIN_SEC_ACCESS			0x3d0
  
  #define PM4125_VBOOST_EN		0x50
  #define PM4125_VBOOST_SEL		0x52
-@@ -45,6 +49,10 @@ static const unsigned int curr_table[] = {
+@@ -45,6 +55,10 @@ static const unsigned int curr_table[] = {
  	500000, 1000000, 1500000, 2000000, 2500000, 3000000,
  };
  
@@ -39,7 +49,7 @@ index 9aea688762..19adb2fcb5 100644
  static const unsigned int pm4125_vboost_table[] = {
  	4250000, 4500000, 4750000, 5000000,
  };
-@@ -68,6 +76,65 @@ static const struct qcom_usb_vbus_reg_data pm8150b_data = {
+@@ -68,6 +82,86 @@ static const struct qcom_usb_vbus_reg_data pm8150b_data = {
  	.ops = &qcom_usb_vbus_reg_ops,
  };
  
@@ -59,6 +69,27 @@ index 9aea688762..19adb2fcb5 100644
 +	return regmap_update_bits(rdev->regmap, base + OTG_ENG_OTG_CFG,
 +				  ENG_BUCKBOOST_HALT1_8_MODE,
 +				  halt ? ENG_BUCKBOOST_HALT1_8_MODE : 0);
++}
++
++/*
++ * There's no charger driver, as comma's devices have no battery. Don't take
++ * power from USB: it can't run the device alone, and while sourcing VBUS it
++ * would come from the boost itself. Start the boost slowly, like downstream.
++ */
++static int pmi8998_vbus_init(struct regmap *regmap, u32 base)
++{
++	int ret;
++
++	ret = regmap_set_bits(regmap, base + USBIN_CMD_IL, USBIN_SUSPEND);
++	if (ret)
++		return ret;
++
++	ret = regmap_write(regmap, base + DCIN_SEC_ACCESS, SEC_ACCESS_UNLOCK);
++	if (ret)
++		return ret;
++
++	return regmap_update_bits(regmap, base + DC_ENG_SSUPPLY_CFG2,
++				  OTG_SS_MASK, OTG_SS_SLOW);
 +}
 +
 +static int pmi8998_vbus_enable(struct regulator_dev *rdev)
@@ -105,7 +136,20 @@ index 9aea688762..19adb2fcb5 100644
  static const struct regulator_ops qcom_usb_vbus_pm4125_reg_ops = {
  	.enable = regulator_enable_regmap,
  	.disable = regulator_disable_regmap,
-@@ -166,6 +233,7 @@ static int qcom_usb_vbus_regulator_probe(struct platform_device *pdev)
+@@ -116,6 +210,12 @@ static int qcom_usb_vbus_regulator_probe(struct platform_device *pdev)
+ 		return -ENOENT;
+ 	}
+ 
++	if (data == &pmi8998_data) {
++		ret = pmi8998_vbus_init(regmap, base);
++		if (ret)
++			return ret;
++	}
++
+ 	rdesc = devm_kzalloc(dev, sizeof(*rdesc), GFP_KERNEL);
+ 	if (!rdesc)
+ 		return -ENOMEM;
+@@ -166,6 +266,7 @@ static int qcom_usb_vbus_regulator_probe(struct platform_device *pdev)
  static const struct of_device_id qcom_usb_vbus_regulator_match[] = {
  	{ .compatible = "qcom,pm8150b-vbus-reg", .data = &pm8150b_data },
  	{ .compatible = "qcom,pm4125-vbus-reg",  .data = &pm4125_data },
