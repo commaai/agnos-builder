@@ -45,9 +45,10 @@ git lfs pull
     ./build_system.sh
     ```
 
-    To build using [namespace.so](https://namespace.so) remote ARM64 builders, prefix with `NS=1` (system image only):
+    To build using [namespace.so](https://namespace.so) remote ARM64 builders, prefix with `NS=1`:
 
     ```
+    NS=1 ./build_kernel.sh
     NS=1 ./build_system.sh
     ```
 

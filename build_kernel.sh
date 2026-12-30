@@ -1,129 +1,144 @@
 #!/usr/bin/env bash
 set -e
 
-export DEFCONFIG=comma_defconfig
-export DTBS="sdm845-comma-mici sdm845-comma-tizi"
-export CMDLINE="console=ttyMSM0,115200n8 isolcpus=6,7 quiet loglevel=3 earlycon firmware_class.path=/firmware/image net.ifnames=0 reboot=warm fw_devlink.sync_state=timeout"
+DEFCONFIG=comma_defconfig
 
-export DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
-export TOOLS=$DIR/tools
-export SRC_DIR=$DIR/build/linux
-export OUT_DIR=$DIR/build/kernel-out
-export SPECTRA_DIR=$DIR/build/spectra-camera
-export VIDC_DIR=$DIR/build/vidc
-export OUTPUT_DIR=$DIR/output
+# Get directories and make sure we're in the correct spot to start the build
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
+TOOLS=$DIR/tools
+TMP_DIR=/tmp/agnos-builder-tmp
+OUTPUT_DIR=$DIR/output
 export CCACHE_DIR=${CCACHE_DIR:-$HOME/.cache/agnos-ccache}  # shared by all checkouts
+BOOT_IMG=./boot.img
 cd $DIR
 
 if [[ "$(uname)" == 'Darwin' ]]; then
   BASE_VOLUME_PATH=$(echo $DIR | grep -o "^/Volumes/[^/]*" || echo "/")
   if ! diskutil info -plist $BASE_VOLUME_PATH | grep -q "<string>Case-sensitive APFS</string>"; then
+    echo "---------------   macOS support   ---------------"
     echo "Ensure you are in a Case-sensitive APFS volume to build the AGNOS kernel."
     echo "https://github.com/commaai/agnos-builder?tab=readme-ov-file#macos"
+    echo "-------------------------------------------------"
     exit 1
   fi
 fi
 
-git submodule update --init --depth 1 kernel/linux agnos-kernel-sdm845
+# Setup kernel build container
+echo "Building agnos-meta-builder docker image"
+export DOCKER_BUILDKIT=1
+docker build -f Dockerfile.builder -t agnos-meta-builder $DIR \
+  --build-arg UNAME=$(id -nu) \
+  --build-arg UID=$(id -u) \
+  --build-arg GID=$(id -g)
+echo "Starting agnos-meta-builder container"
+mkdir -p $CCACHE_DIR
+CONTAINER_ID=$(docker run -d -v $DIR:$DIR -v $CCACHE_DIR:$CCACHE_DIR -w $DIR \
+  -e CCACHE_DIR -e CCACHE_MAXSIZE -e CCACHE_BASEDIR=$DIR -e CCACHE_NOHASHDIR=1 -e CCACHE_COMPILERCHECK=content \
+  agnos-meta-builder)
 
-# Patched kernel source, regenerated only when the pin, patches, DTS or config change.
-# Objects live in $OUT_DIR, so a regenerated source tree still builds incrementally.
-SOURCE_ID=$(cat <(git -C kernel/linux rev-parse HEAD) kernel/patches/*.patch kernel/dts/* kernel/configs/* | sha256sum)
-if [ "$(cat $SRC_DIR/.agnos-source 2>/dev/null)" != "$SOURCE_ID" ]; then
-  echo "Preparing kernel source"
-  rm -rf $SRC_DIR
-  mkdir -p $SRC_DIR
-  git -C kernel/linux archive HEAD | tar -xm -C $SRC_DIR  # -m: or objects of a dropped patch look up to date
-  git -C $SRC_DIR init -q
-  git -C $SRC_DIR apply --whitespace=error $DIR/kernel/patches/*.patch
-  cp kernel/dts/* $SRC_DIR/arch/arm64/boot/dts/qcom/
-  cp kernel/configs/$DEFCONFIG $SRC_DIR/arch/arm64/configs/
-  echo "$SOURCE_ID" > $SRC_DIR/.agnos-source
+# Cleanup container on exit
+trap "echo \"Cleaning up container:\"; \
+docker container rm -f $CONTAINER_ID" EXIT
+
+# Clone kernel if not done already
+if git submodule status --cached kernel/linux agnos-kernel-sdm845/ | grep "^-"; then
+  echo "Cloning kernel/linux and agnos-kernel-sdm845"
+  git submodule update --init --depth 1 kernel/linux agnos-kernel-sdm845
 fi
 
-# The camera and video drivers, from the 4.9 kernel's tree. Built out of tree, see their Kbuild files
-driver() { # driver OUTPUT_DIR DRIVER UAPI_HEADER...
-  local out=$1 src=agnos-kernel-sdm845/drivers/media/platform/msm/$2
-  shift 2
-  rm -rf $out
-  mkdir -p $out/uapi
-  cp -a $src/. $out
-  tar -c -C agnos-kernel-sdm845/include/uapi "$@" | tar -x -C $out/uapi
-}
-driver $SPECTRA_DIR camera media/{cam_{cpas,defs,icp,isp,isp_ife,isp_vfe,req_mgr,sensor,sync},msm_camsensor_sdk}.h
-driver $VIDC_DIR vidc media/{msm_media_info,msm_vidc}.h linux/msm_vidc_v4l2.h
-cp agnos-kernel-sdm845/include/media/msm_vidc.h $VIDC_DIR
-
-# Reproducible: timestamp the build with the kernel pin's commit date
+# Reproducible: the date of the kernel's commit
 export KBUILD_BUILD_TIMESTAMP="$(git -C kernel/linux log -1 --format=%cd)"
 
-echo "Building agnos-kernel-builder docker image"
-export DOCKER_BUILDKIT=1
-docker build -f Dockerfile.builder -t agnos-kernel-builder $DIR
-
 build_kernel() {
-  export ARCH=arm64
-  if [ "$(uname -m)" != "aarch64" ]; then
+  cd kernel/linux
+
+  # Build parameters
+  ARCH=$(uname -m)
+  if [ "$ARCH" != "arm64" ] && [ "$ARCH" != "aarch64" ]; then
     export CROSS_COMPILE=aarch64-linux-gnu-
   fi
-  export PATH="/usr/lib/ccache:$PATH"  # ccache for the host and the target compiler
-  export KBUILD_BUILD_USER=comma
-  export KBUILD_BUILD_HOST=agnos
-  export LOCALVERSION=-agnos
-  local make=(make -C $SRC_DIR O=$OUT_DIR)
-  local dtbs=$(for d in $DTBS; do echo qcom/$d.dtb; done)
 
-  "${make[@]}" $DEFCONFIG
-  "${make[@]}" -j$(nproc) Image modules $dtbs
-  "${make[@]}" -j$(nproc) M=$SPECTRA_DIR modules
-  "${make[@]}" -j$(nproc) M=$VIDC_DIR modules
+  # Build arm64 arch
+  export ARCH=arm64
 
-  # The bootloader picks the appended DTB whose qcom,board-id matches the device
-  local boot=$DIR/build/boot
-  local image=$OUT_DIR/arch/arm64/boot/Image
-  mkdir -p $boot $OUTPUT_DIR
-  python3 -c "import os, struct, sys; sys.stdout.buffer.write(b'UNCOMPRESSED_IMG' + struct.pack('<I', os.path.getsize(sys.argv[1])))" $image > $boot/Image-dtb
-  (cat $image; cd $OUT_DIR/arch/arm64/boot/dts && cat $dtbs) >> $boot/Image-dtb
+  # ccache for the host and the target compiler
+  export PATH="/usr/lib/ccache:$PATH"
 
-  python3 $TOOLS/mkbootimg \
-    --kernel $boot/Image-dtb \
+  # Avoid LINUX_COMPILE_HOST to change on every run thus invalidating cache
+  # https://patchwork.kernel.org/project/linux-kbuild/patch/1302015561-21047-8-git-send-email-mmarek@suse.cz/
+  export KBUILD_BUILD_HOST="docker"
+
+  # Disable all warnings
+  export KCFLAGS="-w"
+
+  # Load defconfig and build kernel
+  echo "-- First make --"
+  make $DEFCONFIG O=out
+  echo "-- Second make: $(nproc --all) cores --"
+  make -j$(nproc --all) O=out Image modules qcom/sdm845-comma-{mici,tizi}.dtb
+
+  # Turn on if you want perf
+  # LDFLAGS=-static make -j$(nproc --all) -C tools/perf
+
+  # Make Image-dtb: the bootloader's header for an uncompressed kernel, the kernel, and the DTBs.
+  # The bootloader picks the one whose qcom,board-id matches the device
+  mkdir -p $TMP_DIR
+  cd $TMP_DIR
+  BOOT_DIR=$DIR/kernel/linux/out/arch/arm64/boot
+  perl -e 'print "UNCOMPRESSED_IMG", pack("V", -s shift)' $BOOT_DIR/Image > Image-dtb
+  cat $BOOT_DIR/Image $BOOT_DIR/dts/qcom/sdm845-comma-{mici,tizi}.dtb >> Image-dtb
+
+  # Make boot image
+  # fw_devlink.sync_state: turn off what the bootloader left on, though the GPU's GMU never gets a driver
+  $TOOLS/mkbootimg \
+    --kernel Image-dtb \
     --ramdisk /dev/null \
-    --cmdline "$CMDLINE" \
+    --cmdline "console=ttyMSM0,115200n8 isolcpus=6,7 quiet loglevel=3 earlycon firmware_class.path=/firmware/image net.ifnames=0 reboot=warm fw_devlink.sync_state=timeout" \
     --pagesize 4096 \
     --base 0x80000000 \
     --kernel_offset 0x8000 \
     --ramdisk_offset 0x8000 \
     --tags_offset 0x100 \
-    --output $boot/boot.img.nonsecure
+    --output $BOOT_IMG.nonsecure
 
   # le signing
-  openssl dgst -sha256 -binary $boot/boot.img.nonsecure > $boot/boot.img.sha256
-  openssl pkeyutl -sign -in $boot/boot.img.sha256 -inkey $DIR/vble-qti.key -out $boot/boot.img.sig -pkeyopt digest:sha256 -pkeyopt rsa_padding_mode:pkcs1
-  dd if=/dev/zero of=$boot/boot.img.sig.padded bs=2048 count=1 status=none
-  dd if=$boot/boot.img.sig of=$boot/boot.img.sig.padded conv=notrunc status=none
-  cat $boot/boot.img.nonsecure $boot/boot.img.sig.padded > $OUTPUT_DIR/boot.img
+  openssl dgst -sha256 -binary $BOOT_IMG.nonsecure > $BOOT_IMG.sha256
+  openssl pkeyutl -sign -in $BOOT_IMG.sha256 -inkey $DIR/vble-qti.key -out $BOOT_IMG.sig -pkeyopt digest:sha256 -pkeyopt rsa_padding_mode:pkcs1
+  dd if=/dev/zero of=$BOOT_IMG.sig.padded bs=2048 count=1
+  dd if=$BOOT_IMG.sig of=$BOOT_IMG.sig.padded conv=notrunc
+  cat $BOOT_IMG.nonsecure $BOOT_IMG.sig.padded > $BOOT_IMG
 
-  echo "-- Install kernel UAPI headers and modules --"
-  rm -rf $OUTPUT_DIR/linux-headers $OUTPUT_DIR/kernel-modules
-  "${make[@]}" headers_install INSTALL_HDR_PATH=$OUTPUT_DIR/linux-headers
-  cp -a $SPECTRA_DIR/uapi/. $VIDC_DIR/uapi/. $OUTPUT_DIR/linux-headers/include/
-  # openpilot gets msm_vidc's V4L2 additions from the standard headers, as on the downstream kernel
-  local h
-  for h in v4l2-controls videodev2; do
-    h=$OUTPUT_DIR/linux-headers/include/linux/$h.h
-    sed -i '$ { /^#endif/ i #include <linux/msm_vidc_v4l2.h>
-    }' $h
-    grep -q '^#include <linux/msm_vidc_v4l2.h>$' $h
+  # Copy to output dir
+  mkdir -p $OUTPUT_DIR
+  mv $BOOT_IMG $OUTPUT_DIR/
+  cd $DIR/kernel/linux
+
+  echo "-- Install kernel UAPI headers --"
+  rm -rf $OUTPUT_DIR/linux-headers
+  make headers_install O=out INSTALL_HDR_PATH=$OUTPUT_DIR/linux-headers
+
+  echo "-- Install kernel modules --"
+  rm -rf $OUTPUT_DIR/kernel-modules
+  export INSTALL_MOD_PATH=$OUTPUT_DIR/kernel-modules
+  make modules_install O=out
+
+  # The camera and video drivers are the 4.9 kernel's, built out of tree with their own UAPI headers
+  cd $DIR/agnos-kernel-sdm845
+  cp -r drivers/media/platform/msm/{camera,vidc} $TMP_DIR
+  cp include/media/msm_vidc.h $TMP_DIR/vidc
+  cd include/uapi
+  UAPI="$(echo media/{cam_{cpas,defs,icp,isp,isp_ife,isp_vfe,req_mgr,sensor,sync},msm_camsensor_sdk,msm_media_info,msm_vidc}.h) linux/msm_vidc_v4l2.h"
+  cp --parents $UAPI $OUTPUT_DIR/linux-headers/include
+  for driver in camera vidc; do
+    mkdir $TMP_DIR/$driver/uapi
+    cp --parents $UAPI $TMP_DIR/$driver/uapi
+    make -C $DIR/kernel/linux -j$(nproc --all) O=out M=$TMP_DIR/$driver modules
+    make -C $DIR/kernel/linux O=out M=$TMP_DIR/$driver modules_install
   done
-  "${make[@]}" modules_install INSTALL_MOD_PATH=$OUTPUT_DIR/kernel-modules INSTALL_MOD_STRIP=1
-  "${make[@]}" M=$SPECTRA_DIR modules_install INSTALL_MOD_PATH=$OUTPUT_DIR/kernel-modules INSTALL_MOD_STRIP=1
-  "${make[@]}" M=$VIDC_DIR modules_install INSTALL_MOD_PATH=$OUTPUT_DIR/kernel-modules INSTALL_MOD_STRIP=1
-  find $OUTPUT_DIR/kernel-modules -type l -name build -delete
+
+  # The names msm_vidc adds to V4L2 come with the standard headers, as on the 4.9 kernel
+  echo "#include <linux/msm_vidc_v4l2.h>" | tee -a $OUTPUT_DIR/linux-headers/include/linux/{v4l2-controls,videodev2}.h
 }
 
-mkdir -p $CCACHE_DIR
-docker run --rm -u $(id -u):$(id -g) -v $DIR:$DIR -v $CCACHE_DIR:$CCACHE_DIR -w $DIR --entrypoint bash \
-  -e CCACHE_DIR -e CCACHE_MAXSIZE -e CCACHE_BASEDIR=$DIR -e CCACHE_NOHASHDIR=1 -e CCACHE_COMPILERCHECK=content \
-  -e DIR -e TOOLS -e SRC_DIR -e OUT_DIR -e SPECTRA_DIR -e VIDC_DIR -e OUTPUT_DIR \
-  -e DEFCONFIG -e DTBS -e CMDLINE -e KBUILD_BUILD_TIMESTAMP \
-  agnos-kernel-builder -c "set -e; $(declare -f build_kernel); build_kernel"
+# Run build_kernel in container
+docker exec -u $(id -nu) -e KBUILD_BUILD_TIMESTAMP $CONTAINER_ID bash -c "set -e; export DEFCONFIG=$DEFCONFIG DIR=$DIR TOOLS=$TOOLS TMP_DIR=$TMP_DIR OUTPUT_DIR=$OUTPUT_DIR BOOT_IMG=$BOOT_IMG; $(declare -f build_kernel); build_kernel"

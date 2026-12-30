@@ -3,5 +3,5 @@
   url = ../../commaai/agnos-kernel-sdm845.git
 [submodule "kernel/linux"]
   path = kernel/linux
-  url = https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+  url = ../../commaai/linux.git
   shallow = true
