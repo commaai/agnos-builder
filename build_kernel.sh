@@ -46,8 +46,6 @@ if git submodule status --cached agnos-kernel-sdm845/ | grep "^-"; then
   git submodule update --init agnos-kernel-sdm845
 fi
 
-$DIR/tools/extract_tools.sh
-
 build_kernel() {
   cd agnos-kernel-sdm845
 
