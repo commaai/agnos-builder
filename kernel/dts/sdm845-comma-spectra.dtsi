@@ -25,11 +25,6 @@
 			opp-hz = /bits/ 64 <384000000>;
 			required-opps = <&rpmhpd_opp_svs>;
 		};
-
-		opp-538666796 {
-			opp-hz = /bits/ 64 <538666796>;
-			required-opps = <&rpmhpd_opp_nom>;
-		};
 	};
 
 	/* IFE, IPE and BPS share the same limits */
@@ -203,10 +198,8 @@
 			"csi0phytimer_clk_src",
 			"csi0phytimer_clk";
 		src-clock-name = "csi0phytimer_clk_src";
-		clock-cntl-level = "svs", "turbo";
-		clock-rates =
-			<0 0 0 0 320000000 0 269333333 0>,
-			<0 0 0 0 384000000 0 269333333 0>;
+		clock-cntl-level = "svs";
+		clock-rates = <0 0 0 0 320000000 0 269333333 0>;
 	};
 
 	qcom,csiphy@ac66000 {
@@ -234,10 +227,8 @@
 			"csi1phytimer_clk_src",
 			"csi1phytimer_clk";
 		src-clock-name = "csi1phytimer_clk_src";
-		clock-cntl-level = "svs", "turbo";
-		clock-rates =
-			<0 0 0 0 320000000 0 269333333 0>,
-			<0 0 0 0 384000000 0 269333333 0>;
+		clock-cntl-level = "svs";
+		clock-rates = <0 0 0 0 320000000 0 269333333 0>;
 	};
 
 	qcom,csiphy@ac67000 {
@@ -265,10 +256,8 @@
 			"csi2phytimer_clk_src",
 			"csi2phytimer_clk";
 		src-clock-name = "csi2phytimer_clk_src";
-		clock-cntl-level = "svs", "turbo";
-		clock-rates =
-			<0 0 0 0 320000000 0 269333333 0>,
-			<0 0 0 0 384000000 0 269333333 0>;
+		clock-cntl-level = "svs";
+		clock-rates = <0 0 0 0 320000000 0 269333333 0>;
 	};
 
 	cam_cci: qcom,cci@ac4a000 {
@@ -466,14 +455,9 @@
 			<&clock_camcc CAM_CC_CAMNOC_AXI_CLK>;
 		src-clock-name = "slow_ahb_clk_src";
 		clock-rates = <0 0 0 0 0 0>,
-			<0 0 0 19200000 0 0>,
-			<0 0 0 60000000 0 0>,
 			<0 0 0 66660000 0 0>,
-			<0 0 0 73840000 0 0>,
-			<0 0 0 80000000 0 0>,
 			<0 0 0 80000000 0 0>;
-		clock-cntl-level = "suspend", "minsvs", "lowsvs", "svs",
-			"svs_l1", "nominal", "turbo";
+		clock-cntl-level = "suspend", "svs", "turbo";
 
 		client-id-based;
 
@@ -597,10 +581,8 @@
 			<&clock_camcc CAM_CC_IFE_0_CLK_SRC>,
 			<&clock_camcc CAM_CC_CAMNOC_AXI_CLK>,
 			<&clock_camcc CAM_CC_IFE_0_AXI_CLK>;
-		clock-rates =
-			<0 0 0 0 0 0 384000000 0 0 0 404000000 0 0>,
-			<0 0 0 0 0 0 538000000 0 0 0 600000000 0 0>;
-		clock-cntl-level = "svs", "turbo";
+		clock-rates = <0 0 0 0 0 0 384000000 0 0 0 404000000 0 0>;
+		clock-cntl-level = "svs";
 		src-clock-name = "ife_csid_clk_src";
 	};
 
@@ -632,11 +614,8 @@
 			<&clock_camcc CAM_CC_IFE_0_CLK_SRC>,
 			<&clock_camcc CAM_CC_CAMNOC_AXI_CLK>,
 			<&clock_camcc CAM_CC_IFE_0_AXI_CLK>;
-		clock-rates =
-			<0 0 0 0 0 0 404000000 0 0>,
-			<0 0 0 0 0 0 480000000 0 0>,
-			<0 0 0 0 0 0 600000000 0 0>;
-		clock-cntl-level = "svs", "svs_l1", "turbo";
+		clock-rates = <0 0 0 0 0 0 600000000 0 0>;
+		clock-cntl-level = "turbo";
 		src-clock-name = "ife_clk_src";
 		clock-names-option = "ife_dsp_clk";
 		clocks-option = <&clock_camcc CAM_CC_IFE_0_DSP_CLK>;
@@ -679,10 +658,8 @@
 			<&clock_camcc CAM_CC_IFE_1_CLK_SRC>,
 			<&clock_camcc CAM_CC_CAMNOC_AXI_CLK>,
 			<&clock_camcc CAM_CC_IFE_1_AXI_CLK>;
-		clock-rates =
-			<0 0 0 0 0 0 384000000 0 0 0 404000000 0 0>,
-			<0 0 0 0 0 0 538000000 0 0 0 600000000 0 0>;
-		clock-cntl-level = "svs", "turbo";
+		clock-rates = <0 0 0 0 0 0 384000000 0 0 0 404000000 0 0>;
+		clock-cntl-level = "svs";
 		src-clock-name = "ife_csid_clk_src";
 	};
 
@@ -714,11 +691,8 @@
 			<&clock_camcc CAM_CC_IFE_1_CLK_SRC>,
 			<&clock_camcc CAM_CC_CAMNOC_AXI_CLK>,
 			<&clock_camcc CAM_CC_IFE_1_AXI_CLK>;
-		clock-rates =
-			<0 0 0 0 0 0 404000000 0 0>,
-			<0 0 0 0 0 0 480000000 0 0>,
-			<0 0 0 0 0 0 600000000 0 0>;
-		clock-cntl-level = "svs", "svs_l1", "turbo";
+		clock-rates = <0 0 0 0 0 0 600000000 0 0>;
+		clock-cntl-level = "turbo";
 		src-clock-name = "ife_clk_src";
 		clock-names-option = "ife_dsp_clk";
 		clocks-option = <&clock_camcc CAM_CC_IFE_1_DSP_CLK>;
@@ -759,10 +733,8 @@
 			<&clock_camcc CAM_CC_IFE_LITE_CLK>,
 			<&clock_camcc CAM_CC_IFE_LITE_CLK_SRC>,
 			<&clock_camcc CAM_CC_CAMNOC_AXI_CLK>;
-		clock-rates =
-			<0 0 0 0 0 0 384000000 0 0 0 404000000 0>,
-			<0 0 0 0 0 0 538000000 0 0 0 600000000 0>;
-		clock-cntl-level = "svs", "turbo";
+		clock-rates = <0 0 0 0 0 0 384000000 0 0 0 404000000 0>;
+		clock-cntl-level = "svs";
 		src-clock-name = "ife_csid_clk_src";
 	};
 
@@ -792,11 +764,8 @@
 			<&clock_camcc CAM_CC_IFE_LITE_CLK>,
 			<&clock_camcc CAM_CC_IFE_LITE_CLK_SRC>,
 			<&clock_camcc CAM_CC_CAMNOC_AXI_CLK>;
-		clock-rates =
-			<0 0 0 0 0 0 404000000 0>,
-			<0 0 0 0 0 0 480000000 0>,
-			<0 0 0 0 0 0 600000000 0>;
-		clock-cntl-level = "svs", "svs_l1", "turbo";
+		clock-rates = <0 0 0 0 0 0 600000000 0>;
+		clock-cntl-level = "turbo";
 		src-clock-name = "ife_clk_src";
 	};
 
@@ -837,10 +806,8 @@
 				<&clock_camcc CAM_CC_CAMNOC_AXI_CLK>,
 				<&clock_camcc CAM_CC_ICP_CLK>,
 				<&clock_camcc CAM_CC_ICP_CLK_SRC>;
-		clock-rates =
-			<0 0 200000000 0 0 0 0 400000000>,
-			<0 0 200000000 0 0 0 0 600000000>;
-		clock-cntl-level = "svs", "turbo";
+		clock-rates = <0 0 200000000 0 0 0 0 400000000>;
+		clock-cntl-level = "svs";
 		fw_name = "CAMERA_ICP.elf";
 		ubwc-cfg = <0x7B 0x1EF>;
 	};
