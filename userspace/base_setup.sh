@@ -78,6 +78,7 @@ usermod -aG root,video,gpio,adm,gpu,audio,disk,dialout,netdev "$USERNAME"
 echo "$USERNAME ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
 
 # Kernel and scheduling settings.
+rm /etc/sysctl.d/10-bufferbloat.conf  # this kernel doesn't have fq_codel, and sysctl fails if one doesn't exist
 echo "net.ipv4.conf.all.rp_filter = 2" >> /etc/sysctl.d/99-comma.conf
 # after a switch from Wi-Fi to Ethernet, ask for the router with the new address. it can ignore the old one, and nothing gets out for 1-3 s
 echo "net.ipv4.conf.all.arp_announce = 2" >> /etc/sysctl.d/99-comma.conf
