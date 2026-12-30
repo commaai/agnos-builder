@@ -415,9 +415,10 @@ static void touch_open(void) {
     if (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(bits)), bits) >= 0 && bits[ABS_MT_POSITION_X / 8] & (1 << ABS_MT_POSITION_X % 8) &&
         !ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) && !ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay)) {
       touch_fd = fd;
-      // both panels report 0 to the framebuffer's width and height, so touch units are its pixels
-      touch_w = ax.maximum;
-      touch_h = ay.maximum;
+      // touch units are the framebuffer's pixels. the maximum is its size on 4.9 and its size - 1 on
+      // mainline, and the size is always even
+      touch_w = (ax.maximum + 1) & ~1;
+      touch_h = (ay.maximum + 1) & ~1;
     } else {
       close(fd);
     }
