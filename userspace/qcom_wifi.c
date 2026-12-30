@@ -163,7 +163,7 @@ static void rmtfs(void) {
   if (mem == MAP_FAILED) err(1, "/dev/uio0");
   for (int i = 0; i < 4; i++) {
     char path[64];
-    snprintf(path, sizeof(path), "/dev/block/bootdevice/by-name/%s", parts[i][1]);
+    snprintf(path, sizeof(path), "/dev/disk/by-partlabel/%s", parts[i][1]);
     part_fds[i] = open(path, O_RDWR | O_SYNC);  // a write has to be on disk before the modem is told it's done
     if (part_fds[i] < 0) err(1, "%s", path);
   }

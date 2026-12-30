@@ -292,9 +292,8 @@ function setup_devices {
   local ret=0
   trap 'ret=1' ERR
 
-  # qcom_wifi reads the EFS partitions by name. the others are for the updater, reset and hardware.h
-  local efs=(modemst1 modemst2 fsc fsg)
-  local parts=("${efs[@]}" persist ssd userdata {abl,aop,boot,devcfg,system,xbl,xbl_config}_{a,b})
+  # modemst1 to fsg are for qcom_wifi, the others for the updater, reset and hardware.h
+  local parts=(modemst1 modemst2 fsc fsg persist ssd userdata {abl,aop,boot,devcfg,system,xbl,xbl_config}_{a,b})
   local pattern
   pattern="^PARTNAME=($(IFS='|'; echo "${parts[*]}"))\$"
 
@@ -339,17 +338,14 @@ function setup_devices {
   chgrp video "${video_attrs[@]}"
   chmod 664 "${video_attrs[@]}"
 
-  mkdir -p /dev/disk/by-partlabel /dev/block/bootdevice/by-name /dev/input/by-path /dev/v4l/by-path
+  mkdir -p /dev/disk/by-partlabel /dev/input/by-path /dev/v4l/by-path
 
   local line path dev name
   for line in "${found[@]}"; do
     IFS== read -r path name <<< "$line"
     dev=${path%/uevent:PARTNAME}
     dev=${dev##*/}
-    case " ${efs[*]} " in
-      *" $name "*) ln -sf "../../../$dev" "/dev/block/bootdevice/by-name/$name" ;;
-      *) ln -sf "../../$dev" "/dev/disk/by-partlabel/$name" ;;
-    esac
+    ln -sf "../../$dev" "/dev/disk/by-partlabel/$name"
   done
 
   # the touchscreen and cameras can enumerate in any order
