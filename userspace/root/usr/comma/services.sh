@@ -187,9 +187,7 @@ run_service app root adbd /usr/comma/adbd
 # sessions leave its cgroup, so they outlive it. see run_in_app_group.sh
 run_service background root ssh /usr/sbin/sshd -D
 run_service background root param_watcher /usr/comma/param_watcher.sh
-# the modem runs the Wi-Fi firmware. tqftpserv sends it that, rmtfs has its storage, boots it, and shuts it down
-run_service background root tqftpserv tqftpserv
-run_service background root rmtfs rmtfs -P -s
+run_service background root qcom_wifi /usr/comma/qcom_wifi
 run_service background root networkd /usr/bin/python3 -IB /usr/comma/networkd.py
 run_service background root lte sleep infinity
 run_service background comma modem /usr/bin/python3 -u /usr/comma/modem.py

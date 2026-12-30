@@ -243,7 +243,7 @@ function start_sound {
 }
 
 function start_wifi {
-  # wlan0 only shows up once the modem is running, see rmtfs in services.sh
+  # wlan0 only shows up once the modem is running, see qcom_wifi in services.sh
   modprobe ath10k_snoc
 }
 
@@ -315,7 +315,7 @@ function setup_devices {
   local ret=0
   trap 'ret=1' ERR
 
-  # modemst1 to fsg are for rmtfs, the others for the updater, reset and hardware.h
+  # modemst1 to fsg are for qcom_wifi, the others for the updater, reset and hardware.h
   local parts=(modemst1 modemst2 fsc fsg persist ssd userdata {abl,aop,boot,devcfg,system,xbl,xbl_config}_{a,b})
   local pattern
   pattern="^PARTNAME=($(IFS='|'; echo "${parts[*]}"))\$"

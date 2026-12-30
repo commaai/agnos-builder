@@ -3,7 +3,7 @@
 PATH=/usr/sbin:/usr/bin
 # sv measures by the clock, so first nothing sets it anymore
 sv -w 2 stop timesync
-# networkd before rmtfs, so access points still hear that we leave. param_watcher would start ssh and adb again
+# networkd before qcom_wifi, so access points still hear that we leave. param_watcher would start ssh and adb again
 sv -w 4 stop param_watcher networkd
 sv down /etc/service/*
 # lte's finish takes up to 8 s. sv's KILL can make a finish run twice

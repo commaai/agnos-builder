@@ -17,12 +17,6 @@ RUN apt-get update && apt-get install -yq --no-install-recommends \
 COPY ./userspace/build_adbd.sh ./userspace/adbd-linux.patch /tmp/agnos/
 RUN /tmp/agnos/build_adbd.sh
 
-FROM agnos-compiler AS agnos-compiler-msm
-RUN apt-get update && apt-get install -yq --no-install-recommends \
-    ca-certificates git meson ninja-build pkg-config libudev-dev libzstd-dev
-COPY ./userspace/build_msm_daemons.sh ./userspace/rmtfs.patch /tmp/agnos/
-RUN /tmp/agnos/build_msm_daemons.sh
-
 # ################## #
 # ###### Base ###### #
 # ################## #
@@ -55,7 +49,6 @@ FROM agnos-base AS agnos
 
 COPY --from=agnos-compiler-adbd /tmp/agnos/adbd /usr/comma/adbd
 COPY --from=agnos-compiler-adbd /tmp/adbd-build/packages/modules/adb/NOTICE /usr/share/doc/adbd/NOTICE
-COPY --from=agnos-compiler-msm /tmp/agnos/msm-daemons/ /
 
 # services.sh runs the packaged modem.py (AT + IPv4 PPP).
 RUN apt-get update && \
@@ -109,6 +102,8 @@ RUN chown -R $USERNAME: /home/$USERNAME
 COPY ./output/linux-headers/include/ /usr/include/
 COPY ./output/kernel-modules/lib/modules/ /usr/lib/modules/
 
+COPY ./userspace/qcom_wifi.c /tmp/agnos/
+RUN clang -O2 -Wall -Wextra -Werror -o /usr/comma/qcom_wifi /tmp/agnos/qcom_wifi.c && rm /tmp/agnos/qcom_wifi.c
 COPY ./userspace/screen.c /tmp/agnos/
 RUN clang -O2 -Wall -Wextra -Werror -o /usr/comma/screen /tmp/agnos/screen.c && chmod u+s /usr/comma/screen && rm /tmp/agnos/screen.c
 
