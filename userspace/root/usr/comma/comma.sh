@@ -47,8 +47,12 @@ handle_setup_keys () {
 # openpilots for an AGNOS before 21.1 have an updater that can't draw without /dev/ion, so install the AGNOS they want with ours
 update_old_openpilot () {
   local op=/data/openpilot staging=/data/safe_staging wanted dir
-  wanted=$(sed -nE 's/^ *export AGNOS_VERSION="([0-9.]+)" *$/\1/p' $op/launch_env.sh 2>/dev/null)
-  if [[ ! $wanted =~ ^[0-9.]+$ || $(printf '%s\n21.1\n' "$wanted" | sort -V | head -n 1) == 21.1 ]]; then
+  # the same check as in launch_chffrplus.sh: any other version is an update, also none at all or a fork's own, like 20.8-sunnypilot.2
+  if ! grep -qsE '^[^#]*/VERSION.*!=.*AGNOS_VERSION' $op/launch_chffrplus.sh; then
+    return
+  fi
+  wanted=$(env -u AGNOS_VERSION bash -c "cd $op; DIR=$op; source ./launch_env.sh; echo \"\$AGNOS_VERSION\"" 2>/dev/null | tail -n 1)
+  if [[ $wanted == "$(< /VERSION)" || ( $wanted =~ ^[0-9.]+ && $(printf '%s\n21.1\n' "${BASH_REMATCH[0]}" | sort -V | head -n 1) == 21.1 ) ]]; then
     return
   fi
 
