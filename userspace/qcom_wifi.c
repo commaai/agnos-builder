@@ -243,7 +243,7 @@ static void tftp(void) {
 // *** main ***
 
 static void (*const jobs[])(void) = {rmtfs, tftp};
-static int modem_fd;
+static int modem_fd = -1;
 
 static pid_t start(int i) {
   pid_t parent = getpid(), pid = fork();
