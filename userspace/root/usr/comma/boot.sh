@@ -307,7 +307,7 @@ function setup_devices {
   local attr video_attrs=()
   for attr in /sys/class/backlight/panel0-backlight/{brightness,bl_power} \
       /sys/class/leds/led:{torch,switch}_2/brightness \
-      /sys/devices/platform/soc/soc:qcom,dsi-display@0/max_brightness_percent; do
+      /sys/class/backlight/panel0-backlight/max_brightness_percent; do
     [ -e "$attr" ] && video_attrs+=("$attr")
   done
   chgrp video "${video_attrs[@]}"

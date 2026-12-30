@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import select
 import time
 
 # limit display brightness with display uptime to prevent burn in
@@ -7,8 +6,7 @@ import time
 BL_OFF = 4
 BL_POWER_PATH = "/sys/class/backlight/panel0-backlight/bl_power"
 BRIGHTNESS_PATH = "/sys/class/backlight/panel0-backlight/brightness"
-ACTUAL_BRIGHTNESS_PATH = "/sys/class/backlight/panel0-backlight/actual_brightness"
-MAX_BRIGHTNESS_PATH = "/sys/class/backlight/panel0-backlight/max_brightness"
+MAX_BRIGHTNESS_PATH = "/sys/class/backlight/panel0-backlight/max_brightness_percent"
 
 MAX_PERCENT = 90
 MIN_PERCENT = 30
@@ -23,13 +21,10 @@ def read(path: str) -> int:
 
 
 if __name__ == "__main__":
+  last_perc = None
   last_off_ts = time.monotonic()
   while True:
     try:
-      # the kernel notifies this file's readers of every brightness write
-      actual = open(ACTUAL_BRIGHTNESS_PATH)
-      actual.read()
-
       # sample brightness and backlight power
       bl_power = read(BL_POWER_PATH)
       brightness = read(BRIGHTNESS_PATH)
@@ -41,12 +36,11 @@ if __name__ == "__main__":
       clipped_perc = MAX_PERCENT - (HOURLY_PERC_DECREASE*uptime_hours)
       clipped_perc = int(max(min(clipped_perc, MAX_PERCENT), MIN_PERCENT))
 
-      # the kernel has no cap, so undo a write above it right away
-      max_brightness = read(MAX_BRIGHTNESS_PATH) * clipped_perc // 100
-      if brightness > max_brightness:
-        with open(BRIGHTNESS_PATH, 'w') as f:
-          f.write(f"{max_brightness}\n")
-
-      select.select([], [], [actual], 5)
+      if clipped_perc != last_perc:
+        with open(MAX_BRIGHTNESS_PATH, 'w') as f:
+          f.write(f"{int(clipped_perc)}\n")
+      last_perc = clipped_perc
     except Exception:
-      time.sleep(5)
+      pass
+
+    time.sleep(5)
