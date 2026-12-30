@@ -396,7 +396,6 @@ function setup_gpios {
     124  # ST_RST_N
     34   # GPS_PWR_EN, not connected on mici but pigeond still drives it
     52   # LTE_BOOT
-    30   # HUB_RST_N
   )
   if grep -q mici /sys/firmware/devicetree/base/model; then
     pins+=(
@@ -423,9 +422,6 @@ function setup_gpios {
   done
   chgrp -f gpio "${nodes[@]}"
   chmod -f 770 "${nodes[@]}"
-
-  # the internal USB hub's reset, which nothing else drives
-  echo high > /sys/class/gpio/gpio$((base + 30))/direction
 
   return $ret
 }
