@@ -90,71 +90,29 @@
 };
 
 &tlmm {
-	cci0_active: cci0-active-state {
-		pins = "gpio17", "gpio18";
+	cam_cci_active: cam-cci-active-state {
+		pins = "gpio17", "gpio18", "gpio19", "gpio20";
 		function = "cci_i2c";
 		bias-pull-up;
 		drive-strength = <2>;
 	};
 
-	cci0_suspend: cci0-suspend-state {
-		pins = "gpio17", "gpio18";
+	cam_cci_suspend: cam-cci-suspend-state {
+		pins = "gpio17", "gpio18", "gpio19", "gpio20";
 		function = "cci_i2c";
 		bias-pull-down;
 		drive-strength = <2>;
 	};
 
-	cci1_active: cci1-active-state {
-		pins = "gpio19", "gpio20";
-		function = "cci_i2c";
-		bias-pull-up;
-		drive-strength = <2>;
-	};
-
-	cci1_suspend: cci1-suspend-state {
-		pins = "gpio19", "gpio20";
-		function = "cci_i2c";
-		bias-pull-down;
-		drive-strength = <2>;
-	};
-
-	cam_sensor_mclk0_active: cam-sensor-mclk0-active-state {
-		pins = "gpio13";
+	cam_mclk_active: cam-mclk-active-state {
+		pins = "gpio13", "gpio14", "gpio15";
 		function = "cam_mclk";
 		bias-disable;
 		drive-strength = <8>;
 	};
 
-	cam_sensor_mclk0_suspend: cam-sensor-mclk0-suspend-state {
-		pins = "gpio13";
-		function = "cam_mclk";
-		bias-pull-down;
-		drive-strength = <8>;
-	};
-
-	cam_sensor_mclk1_active: cam-sensor-mclk1-active-state {
-		pins = "gpio14";
-		function = "cam_mclk";
-		bias-disable;
-		drive-strength = <8>;
-	};
-
-	cam_sensor_mclk1_suspend: cam-sensor-mclk1-suspend-state {
-		pins = "gpio14";
-		function = "cam_mclk";
-		bias-pull-down;
-		drive-strength = <8>;
-	};
-
-	cam_sensor_mclk2_active: cam-sensor-mclk2-active-state {
-		pins = "gpio15";
-		function = "cam_mclk";
-		bias-disable;
-		drive-strength = <8>;
-	};
-
-	cam_sensor_mclk2_suspend: cam-sensor-mclk2-suspend-state {
-		pins = "gpio15";
+	cam_mclk_suspend: cam-mclk-suspend-state {
+		pins = "gpio13", "gpio14", "gpio15";
 		function = "cam_mclk";
 		bias-pull-down;
 		drive-strength = <8>;
@@ -286,15 +244,8 @@
 		clock-cntl-level = "lowsvs";
 		clock-rates = <0 0 0 0 0 37500000>;
 		pinctrl-names = "cam_default", "cam_suspend";
-
-		pinctrl-0 = <&cci0_active &cci1_active
-			     &cam_sensor_mclk0_active
-			     &cam_sensor_mclk1_active
-			     &cam_sensor_mclk2_active>;
-		pinctrl-1 = <&cci0_suspend &cci1_suspend
-			     &cam_sensor_mclk0_suspend
-			     &cam_sensor_mclk1_suspend
-			     &cam_sensor_mclk2_suspend>;
+		pinctrl-0 = <&cam_cci_active &cam_mclk_active>;
+		pinctrl-1 = <&cam_cci_suspend &cam_mclk_suspend>;
 		gpios = <&tlmm 17 0>,
 			<&tlmm 18 0>,
 			<&tlmm 19 0>,

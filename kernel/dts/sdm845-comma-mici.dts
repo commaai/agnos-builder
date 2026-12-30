@@ -70,15 +70,7 @@
 	};
 };
 
-&cam_sensor_mclk0_active {
-	drive-strength = <2>;
-};
-
-&cam_sensor_mclk1_active {
-	drive-strength = <2>;
-};
-
-&cam_sensor_mclk2_active {
+&cam_mclk_active {
 	drive-strength = <2>;
 };
 
