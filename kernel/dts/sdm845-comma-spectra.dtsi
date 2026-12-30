@@ -176,7 +176,6 @@
 &soc {
 	qcom,cam-req-mgr {
 		compatible = "qcom,cam-req-mgr";
-		status = "ok";
 	};
 
 	qcom,csiphy@ac65000 {
@@ -187,8 +186,6 @@
 		reg-cam-base = <0x65000>;
 		interrupts = <GIC_SPI 477 IRQ_TYPE_EDGE_RISING>;
 		interrupt-names = "csiphy";
-		csi-vdd-voltage = <1200000>;
-		mipi-csi-vdd-supply = <&vreg_l1a_0p875>;
 		clocks = <&clock_camcc CAM_CC_CAMNOC_AXI_CLK>,
 			<&clock_camcc CAM_CC_SOC_AHB_CLK>,
 			<&clock_camcc CAM_CC_SLOW_AHB_CLK_SRC>,
@@ -210,7 +207,6 @@
 		clock-rates =
 			<0 0 0 0 320000000 0 269333333 0>,
 			<0 0 0 0 384000000 0 269333333 0>;
-		status = "ok";
 	};
 
 	qcom,csiphy@ac66000 {
@@ -221,8 +217,6 @@
 		reg-cam-base = <0x66000>;
 		interrupts = <GIC_SPI 478 IRQ_TYPE_EDGE_RISING>;
 		interrupt-names = "csiphy";
-		csi-vdd-voltage = <1200000>;
-		mipi-csi-vdd-supply = <&vreg_l1a_0p875>;
 		clocks = <&clock_camcc CAM_CC_CAMNOC_AXI_CLK>,
 			<&clock_camcc CAM_CC_SOC_AHB_CLK>,
 			<&clock_camcc CAM_CC_SLOW_AHB_CLK_SRC>,
@@ -244,7 +238,6 @@
 		clock-rates =
 			<0 0 0 0 320000000 0 269333333 0>,
 			<0 0 0 0 384000000 0 269333333 0>;
-		status = "ok";
 	};
 
 	qcom,csiphy@ac67000 {
@@ -255,8 +248,6 @@
 		reg-cam-base = <0x67000>;
 		interrupts = <GIC_SPI 479 IRQ_TYPE_EDGE_RISING>;
 		interrupt-names = "csiphy";
-		csi-vdd-voltage = <1200000>;
-		mipi-csi-vdd-supply = <&vreg_l1a_0p875>;
 		clocks = <&clock_camcc CAM_CC_CAMNOC_AXI_CLK>,
 			<&clock_camcc CAM_CC_SOC_AHB_CLK>,
 			<&clock_camcc CAM_CC_SLOW_AHB_CLK_SRC>,
@@ -278,7 +269,6 @@
 		clock-rates =
 			<0 0 0 0 320000000 0 269333333 0>,
 			<0 0 0 0 384000000 0 269333333 0>;
-		status = "ok";
 	};
 
 	qcom,csiphy@ac68000 {
@@ -289,8 +279,6 @@
 		reg-cam-base = <0x68000>;
 		interrupts = <GIC_SPI 448 IRQ_TYPE_EDGE_RISING>;
 		interrupt-names = "csiphy";
-		csi-vdd-voltage = <1200000>;
-		mipi-csi-vdd-supply = <&vreg_l1a_0p875>;
 		clocks = <&clock_camcc CAM_CC_CAMNOC_AXI_CLK>,
 			<&clock_camcc CAM_CC_SOC_AHB_CLK>,
 			<&clock_camcc CAM_CC_SLOW_AHB_CLK_SRC>,
@@ -312,7 +300,6 @@
 		clock-rates =
 			<0 0 0 0 320000000 0 269333333 0>,
 			<0 0 0 0 384000000 0 269333333 0>;
-		status = "ok";
 	};
 
 	cam_cci: qcom,cci@ac4a000 {
@@ -325,7 +312,6 @@
 		reg-cam-base = <0x4a000>;
 		interrupt-names = "cci";
 		interrupts = <GIC_SPI 460 IRQ_TYPE_EDGE_RISING>;
-		status = "ok";
 		clocks = <&clock_camcc CAM_CC_CAMNOC_AXI_CLK>,
 			<&clock_camcc CAM_CC_SOC_AHB_CLK>,
 			<&clock_camcc CAM_CC_SLOW_AHB_CLK_SRC>,
@@ -374,7 +360,6 @@
 			hw-trdhld = <6>;
 			hw-tsp = <3>;
 			cci-clk-src = <37500000>;
-			status = "ok";
 		};
 
 		qcom,i2c_fast_mode {
@@ -389,7 +374,6 @@
 			hw-trdhld = <6>;
 			hw-tsp = <3>;
 			cci-clk-src = <37500000>;
-			status = "ok";
 		};
 
 		qcom,i2c_custom_mode {
@@ -404,7 +388,6 @@
 			hw-trdhld = <6>;
 			hw-tsp = <3>;
 			cci-clk-src = <37500000>;
-			status = "ok";
 		};
 
 		qcom,i2c_fast_plus_mode {
@@ -419,13 +402,11 @@
 			hw-trdhld = <3>;
 			hw-tsp = <3>;
 			cci-clk-src = <37500000>;
-			status = "ok";
 		};
 	};
 
 	qcom,cam_smmu {
 		compatible = "qcom,msm-cam-smmu";
-		status = "ok";
 
 		msm_cam_smmu_ife {
 			compatible = "qcom,msm-cam-smmu-cb";
@@ -440,14 +421,12 @@
 					iova-region-start = <0x7400000>;
 					iova-region-len = <0xd8c00000>;
 					iova-region-id = <0x3>;
-					status = "ok";
 				};
 			};
 		};
 
 		msm_cam_icp_fw {
 			compatible = "qcom,msm-cam-smmu-fw-dev";
-			label = "icp";
 			memory-region = <&camera_mem>;
 		};
 
@@ -466,7 +445,6 @@
 
 					iova-region-len = <0x400000>;
 					iova-region-id = <0x0>;
-					status = "ok";
 				};
 
 				iova-mem-region-shared {
@@ -474,7 +452,6 @@
 					iova-region-start = <0x7400000>;
 					iova-region-len = <0x6400000>;
 					iova-region-id = <0x1>;
-					status = "ok";
 				};
 
 				iova-mem-region-secondary-heap {
@@ -482,7 +459,6 @@
 					iova-region-start = <0xd800000>;
 					iova-region-len = <0x100000>;
 					iova-region-id = <0x4>;
-					status = "ok";
 				};
 
 				iova-mem-region-io {
@@ -490,7 +466,6 @@
 					iova-region-start = <0xda00000>;
 					iova-region-len = <0xd2500000>;
 					iova-region-id = <0x3>;
-					status = "ok";
 				};
 
 				iova-mem-qdss-region {
@@ -499,7 +474,6 @@
 					iova-region-len = <0x100000>;
 					iova-region-id = <0x5>;
 					qdss-phy-addr = <0x16790000>;
-					status = "ok";
 				};
 			};
 		};
@@ -514,7 +488,6 @@
 					iova-region-start = <0x7400000>;
 					iova-region-len = <0xd8c00000>;
 					iova-region-id = <0x3>;
-					status = "ok";
 				};
 			};
 		};
@@ -529,16 +502,13 @@
 	qcom,cam-cpas@ac40000 {
 		cell-index = <0>;
 		compatible = "qcom,cam-cpas";
-		label = "cpas";
 		arch-compat = "cpas_top";
-		status = "ok";
 		reg-names = "cam_cpas_top", "cam_camnoc";
 		reg = <0 0x0ac40000 0 0x1000>,
 			<0 0x0ac42000 0 0x5000>;
 		reg-cam-base = <0x40000 0x42000>;
 		interrupt-names = "cpas_camnoc";
 		interrupts = <GIC_SPI 459 IRQ_TYPE_EDGE_RISING>;
-		qcom,cpas-hw-ver = <0x170100>;
 		camnoc-axi-min-ib-bw = <3000000000>;
 		qcom,msm-bus,name = "cam_ahb";
 		interconnects = <&gladiator_noc MASTER_APPSS_PROC 0 &config_noc SLAVE_CAMERA_CFG 0>,
@@ -631,17 +601,13 @@
 
 	qcom,cam-cdm-intf {
 		compatible = "qcom,cam-cdm-intf";
-		cell-index = <0>;
-		label = "cam-cdm-intf";
 		num-hw-cdm = <1>;
 		cdm-client-names = "vfe";
-		status = "ok";
 	};
 
 	qcom,cpas-cdm0@ac48000 {
 		cell-index = <0>;
 		compatible = "qcom,cam170-cpas-cdm0";
-		label = "cpas-cdm";
 		reg = <0 0x0ac48000 0 0x1000>;
 		reg-names = "cpas-cdm";
 		reg-cam-base = <0x48000>;
@@ -660,13 +626,11 @@
 		clock-rates = <0 0 0 0 0>;
 		clock-cntl-level = "svs";
 		cdm-client-names = "ife";
-		status = "ok";
 	};
 
 	qcom,cam-isp {
 		compatible = "qcom,cam-isp";
 		arch-compat = "ife";
-		status = "ok";
 	};
 
 	qcom,csid0@acb3000 {
@@ -711,7 +675,6 @@
 		clock-cntl-level = "svs", "turbo";
 		src-clock-name = "ife_csid_clk_src";
 		clock-control-debugfs = "true";
-		status = "ok";
 	};
 
 	qcom,vfe0@acaf000 {
@@ -752,7 +715,6 @@
 		clock-names-option = "ife_dsp_clk";
 		clocks-option = <&clock_camcc CAM_CC_IFE_0_DSP_CLK>;
 		clock-rates-option = <600000000>;
-		status = "ok";
 	};
 
 	qcom,csid1@acba000 {
@@ -797,7 +759,6 @@
 		clock-cntl-level = "svs", "turbo";
 		src-clock-name = "ife_csid_clk_src";
 		clock-control-debugfs = "true";
-		status = "ok";
 	};
 
 	qcom,vfe1@acb6000 {
@@ -838,7 +799,6 @@
 		clock-names-option = "ife_dsp_clk";
 		clocks-option = <&clock_camcc CAM_CC_IFE_1_DSP_CLK>;
 		clock-rates-option = <600000000>;
-		status = "ok";
 	};
 
 	qcom,csid-lite@acc8000 {
@@ -881,7 +841,6 @@
 		clock-cntl-level = "svs", "turbo";
 		src-clock-name = "ife_csid_clk_src";
 		clock-control-debugfs = "true";
-		status = "ok";
 	};
 
 	qcom,vfe-lite@acc4000 {
@@ -917,7 +876,6 @@
 		clock-cntl-level = "svs", "svs_l1", "turbo";
 		src-clock-name = "ife_clk_src";
 		clock-control-debugfs = "true";
-		status = "ok";
 	};
 
 	qcom,cam-icp {
@@ -929,7 +887,6 @@
 		num-a5 = <1>;
 		num-ipe = <2>;
 		num-bps = <1>;
-		status = "ok";
 	};
 
 	qcom,a5@ac00000 {
@@ -964,7 +921,6 @@
 		clock-cntl-level = "svs", "turbo";
 		fw_name = "CAMERA_ICP.elf";
 		ubwc-cfg = <0x7B 0x1EF>;
-		status = "ok";
 	};
 
 	qcom,ipe0 {
@@ -995,7 +951,6 @@
 			<0 0 0 0 600000000>;
 		clock-cntl-level = "svs",
 			"svs_l1", "nominal", "turbo";
-		status = "ok";
 	};
 
 	qcom,ipe1 {
@@ -1026,7 +981,6 @@
 			<0 0 0 0 600000000>;
 		clock-cntl-level = "svs",
 			"svs_l1", "nominal", "turbo";
-		status = "ok";
 	};
 
 	qcom,bps {
@@ -1057,7 +1011,6 @@
 			<0 0 0 0 600000000>;
 		clock-cntl-level = "svs",
 			"svs_l1", "nominal", "turbo";
-		status = "ok";
 	};
 };
 
@@ -1067,9 +1020,6 @@
 		compatible = "qcom,cam-sensor";
 		reg = <0x0>;
 		csiphy-sd-index = <0>;
-		sensor-position-roll = <180>;
-		sensor-position-pitch = <0>;
-		sensor-position-yaw = <0>;
 		cam_vio-supply = <&vreg_lvs1a_1p8>;
 		cam_vana-supply = <&camera_vana>;
 		cam_vdig-supply = <&camera_rear_ldo>;
@@ -1078,16 +1028,13 @@
 		rgltr-min-voltage = <0 3312000 1050000>;
 		rgltr-max-voltage = <0 3600000 1050000>;
 		rgltr-load-current = <0 80000 105000>;
-		gpio-no-mux = <0>;
 		gpios = <&tlmm 13 0>,
 			<&tlmm 9 0>;
 		gpio-reset = <1>;
 		gpio-req-tbl-num = <0 1>;
 		gpio-req-tbl-flags = <1 0>;
 		gpio-req-tbl-label = "CAMIF_MCLK0", "CAM_RESET0";
-		sensor-mode = <0>;
 		cci-master = <0>;
-		status = "ok";
 		clocks = <&clock_camcc CAM_CC_MCLK0_CLK>;
 		clock-names = "cam_clk";
 		clock-cntl-level = "turbo";
@@ -1099,9 +1046,6 @@
 		compatible = "qcom,cam-sensor";
 		reg = <0x1>;
 		csiphy-sd-index = <1>;
-		sensor-position-roll = <180>;
-		sensor-position-pitch = <0>;
-		sensor-position-yaw = <0>;
 		cam_vio-supply = <&vreg_lvs1a_1p8>;
 		cam_vana-supply = <&camera_vana>;
 		cam_vdig-supply = <&camera_rear_ldo>;
@@ -1110,16 +1054,13 @@
 		rgltr-min-voltage = <0 3312000 1050000>;
 		rgltr-max-voltage = <0 3600000 1050000>;
 		rgltr-load-current = <0 80000 105000>;
-		gpio-no-mux = <0>;
 		gpios = <&tlmm 14 0>,
 			<&tlmm 7 0>;
 		gpio-reset = <1>;
 		gpio-req-tbl-num = <0 1>;
 		gpio-req-tbl-flags = <1 0>;
 		gpio-req-tbl-label = "CAMIF_MCLK1", "CAM_RESET1";
-		sensor-mode = <0>;
 		cci-master = <0>;
-		status = "ok";
 		clocks = <&clock_camcc CAM_CC_MCLK1_CLK>;
 		clock-names = "cam_clk";
 		clock-cntl-level = "turbo";
@@ -1131,9 +1072,6 @@
 		compatible = "qcom,cam-sensor";
 		reg = <0x02>;
 		csiphy-sd-index = <2>;
-		sensor-position-roll = <180>;
-		sensor-position-pitch = <0>;
-		sensor-position-yaw = <0>;
 		cam_vio-supply = <&vreg_lvs1a_1p8>;
 		cam_vana-supply = <&camera_vana>;
 		cam_vdig-supply = <&camera_rear_ldo>;
@@ -1142,16 +1080,13 @@
 		rgltr-min-voltage = <0 3312000 1050000>;
 		rgltr-max-voltage = <0 3600000 1050000>;
 		rgltr-load-current = <0 80000 105000>;
-		gpio-no-mux = <0>;
 		gpios = <&tlmm 15 0>,
 			<&tlmm 12 0>;
 		gpio-reset = <1>;
 		gpio-req-tbl-num = <0 1>;
 		gpio-req-tbl-flags = <1 0>;
 		gpio-req-tbl-label = "CAMIF_MCLK2", "CAM_RESET2";
-		sensor-mode = <0>;
 		cci-master = <1>;
-		status = "ok";
 		clocks = <&clock_camcc CAM_CC_MCLK2_CLK>;
 		clock-names = "cam_clk";
 		clock-cntl-level = "turbo";
