@@ -91,15 +91,6 @@
 	data-lanes = <0 1 2 3>;
 };
 
-/* The INA231 ALERT output, which power_drop_monitor waits on, is GPIO5 */
-&pm8998_gpios {
-	gpio-line-names =
-		/*  0 */ "", "", "", "", "POWER_ALERT", "", "", "",
-		/*  8 */ "", "", "", "", "", "", "", "",
-		/* 16 */ "", "", "", "", "", "", "", "",
-		/* 24 */ "", "";
-};
-
 /*
  * Downstream drives this port exactly as on mici (Type-C in DRP mode, VBUS
  * from the PMI8998 boost), but which 3X connector its CC and VBUS reach has
