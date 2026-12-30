@@ -672,7 +672,11 @@ class Networkd:
       return self.cancel()
     nid = self.ctrl.add_network({"ssid": ssid.encode().hex(), "mode": "2", "frequency": HOTSPOT_FREQUENCY, "key_mgmt": "WPA-PSK",
                                  "proto": "RSN", "pairwise": "CCMP", "psk": wpa_psk(ssid, self.hotspot_password)})
-    self.select(ssid, nid)
+    self.ctrl.ok("SET scan_res_valid_for_connect 86400")  # don't scan first if the last scan is old, that takes seconds
+    try:
+      self.select(ssid, nid)
+    finally:
+      self.ctrl.ok("SET scan_res_valid_for_connect 15")
     self.temporary, self.hotspot = nid, (ssid, share)
 
   def do_hotspot_password(self, ssid: str, password: str):
