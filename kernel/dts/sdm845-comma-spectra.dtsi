@@ -188,7 +188,7 @@
 		status = "ok";
 	};
 
-	cam_csiphy0: qcom,csiphy@ac65000 {
+	qcom,csiphy@ac65000 {
 		cell-index = <0>;
 		compatible = "qcom,csiphy-v1.0", "qcom,csiphy";
 		reg = <0 0x0ac65000 0 0x1000>;
@@ -222,7 +222,7 @@
 		status = "ok";
 	};
 
-	cam_csiphy1: qcom,csiphy@ac66000 {
+	qcom,csiphy@ac66000 {
 		cell-index = <1>;
 		compatible = "qcom,csiphy-v1.0", "qcom,csiphy";
 		reg = <0 0x0ac66000 0 0x1000>;
@@ -256,7 +256,7 @@
 		status = "ok";
 	};
 
-	cam_csiphy2: qcom,csiphy@ac67000 {
+	qcom,csiphy@ac67000 {
 		cell-index = <2>;
 		compatible = "qcom,csiphy-v1.0", "qcom,csiphy";
 		reg = <0 0x0ac67000 0 0x1000>;
@@ -290,7 +290,7 @@
 		status = "ok";
 	};
 
-	cam_csiphy3: qcom,csiphy@ac68000 {
+	qcom,csiphy@ac68000 {
 		cell-index = <3>;
 		compatible = "qcom,csiphy-v1.0", "qcom,csiphy";
 		reg = <0 0x0ac68000 0 0x1000>;
@@ -371,7 +371,7 @@
 					"CCI_I2C_DATA1",
 					"CCI_I2C_CLK1";
 
-		i2c_freq_100Khz: qcom,i2c_standard_mode {
+		qcom,i2c_standard_mode {
 			hw-thigh = <201>;
 			hw-tlow = <174>;
 			hw-tsu-sto = <204>;
@@ -386,7 +386,7 @@
 			status = "ok";
 		};
 
-		i2c_freq_400Khz: qcom,i2c_fast_mode {
+		qcom,i2c_fast_mode {
 			hw-thigh = <38>;
 			hw-tlow = <56>;
 			hw-tsu-sto = <40>;
@@ -401,7 +401,7 @@
 			status = "ok";
 		};
 
-		i2c_freq_custom: qcom,i2c_custom_mode {
+		qcom,i2c_custom_mode {
 			hw-thigh = <38>;
 			hw-tlow = <56>;
 			hw-tsu-sto = <40>;
@@ -416,7 +416,7 @@
 			status = "ok";
 		};
 
-		i2c_freq_1Mhz: qcom,i2c_fast_plus_mode {
+		qcom,i2c_fast_plus_mode {
 			hw-thigh = <16>;
 			hw-tlow = <22>;
 			hw-tsu-sto = <17>;
@@ -443,7 +443,7 @@
 				<&apps_smmu 0xc08 0x0>,
 				<&apps_smmu 0xc10 0x8>;
 			label = "ife";
-			ife_iova_mem_map: iova-mem-map {
+			iova-mem-map {
 				iova-mem-region-io {
 					iova-region-name = "io";
 					iova-region-start = <0x7400000>;
@@ -468,7 +468,7 @@
 				<&apps_smmu 0x1030 0x0>,
 				<&apps_smmu 0x1050 0x0>;
 			label = "icp";
-			icp_iova_mem_map: iova-mem-map {
+			iova-mem-map {
 				iova-mem-region-firmware {
 					iova-region-name = "firmware";
 					iova-region-start = <0x0>;
@@ -517,7 +517,7 @@
 			compatible = "qcom,msm-cam-smmu-cb";
 			iommus = <&apps_smmu 0x1000 0x0>;
 			label = "cpas-cdm0";
-			cpas_cdm_iova_mem_map: iova-mem-map {
+			iova-mem-map {
 				iova-mem-region-io {
 					iova-region-name = "io";
 					iova-region-start = <0x7400000>;
@@ -678,7 +678,7 @@
 		status = "ok";
 	};
 
-	cam_csid0: qcom,csid0@acb3000 {
+	qcom,csid0@acb3000 {
 		cell-index = <0>;
 		compatible = "qcom,csid170";
 		reg-names = "csid";
@@ -723,7 +723,7 @@
 		status = "ok";
 	};
 
-	cam_vfe0: qcom,vfe0@acaf000 {
+	qcom,vfe0@acaf000 {
 		cell-index = <0>;
 		compatible = "qcom,vfe170";
 		reg-names = "ife";
@@ -764,7 +764,7 @@
 		status = "ok";
 	};
 
-	cam_csid1: qcom,csid1@acba000 {
+	qcom,csid1@acba000 {
 		cell-index = <1>;
 		compatible = "qcom,csid170";
 		reg-names = "csid";
@@ -809,7 +809,7 @@
 		status = "ok";
 	};
 
-	cam_vfe1: qcom,vfe1@acb6000 {
+	qcom,vfe1@acb6000 {
 		cell-index = <1>;
 		compatible = "qcom,vfe170";
 		reg-names = "ife";
@@ -850,7 +850,7 @@
 		status = "ok";
 	};
 
-	cam_csid_lite: qcom,csid-lite@acc8000 {
+	qcom,csid-lite@acc8000 {
 		cell-index = <2>;
 		compatible = "qcom,csid-lite170";
 		reg-names = "csid-lite";
@@ -893,7 +893,7 @@
 		status = "ok";
 	};
 
-	cam_vfe_lite: qcom,vfe-lite@acc4000 {
+	qcom,vfe-lite@acc4000 {
 		cell-index = <2>;
 		compatible = "qcom,vfe-lite170";
 		reg-names = "ife-lite";
@@ -941,7 +941,7 @@
 		status = "ok";
 	};
 
-	cam_a5: qcom,a5@ac00000 {
+	qcom,a5@ac00000 {
 		cell-index = <0>;
 		compatible = "qcom,cam-a5";
 		reg = <0 0x0ac00000 0 0x6000>,
@@ -976,7 +976,7 @@
 		status = "ok";
 	};
 
-	cam_ipe0: qcom,ipe0 {
+	qcom,ipe0 {
 		cell-index = <0>;
 		compatible = "qcom,cam-ipe";
 		reg = <0 0x0ac87000 0 0x3000>;
@@ -1007,7 +1007,7 @@
 		status = "ok";
 	};
 
-	cam_ipe1: qcom,ipe1 {
+	qcom,ipe1 {
 		cell-index = <1>;
 		compatible = "qcom,cam-ipe";
 		reg = <0 0x0ac91000 0 0x3000>;
@@ -1038,7 +1038,7 @@
 		status = "ok";
 	};
 
-	cam_bps: qcom,bps {
+	qcom,bps {
 		cell-index = <0>;
 		compatible = "qcom,cam-bps";
 		reg = <0 0x0ac6f000 0 0x3000>;

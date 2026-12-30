@@ -70,7 +70,7 @@
 	};
 
 	/* SoM power draw, read by openpilot on every device */
-	som_power: som-power {
+	som-power {
 		compatible = "iio-hwmon";
 		io-channels = <&pmi8998_fg 0>, <&pmi8998_fg 1>;
 	};
@@ -147,30 +147,15 @@
 		};
 
 		vdd_qusb_hs0:
-		vdda_hp_pcie_core:
-		vdda_mipi_csi0_0p9:
-		vdda_mipi_csi1_0p9:
-		vdda_mipi_csi2_0p9:
 		vdda_mipi_dsi0_pll:
-		vdda_mipi_dsi1_pll:
-		vdda_qlink_lv:
-		vdda_qlink_lv_ck:
-		vdda_qrefs_0p875:
-		vdda_pcie_core:
-		vdda_pll_cc_ebi01:
-		vdda_pll_cc_ebi23:
-		vdda_sp_sensor:
 		vdda_ufs1_core:
-		vdda_ufs2_core:
 		vdda_usb1_ss_core:
-		vdda_usb2_ss_core:
 		vreg_l1a_0p875: ldo1 {
 			regulator-min-microvolt = <880000>;
 			regulator-max-microvolt = <880000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
-		vddpx_10:
 		vreg_l2a_1p2: ldo2 {
 			regulator-min-microvolt = <1200000>;
 			regulator-max-microvolt = <1200000>;
@@ -189,9 +174,6 @@
 		 * stay on through a reboot: with only L25 left on, the next boot
 		 * now and then trips L7, and only a hard reset gets it back.
 		 */
-		vdd_wcss_cx:
-		vdd_wcss_mx:
-		vdda_wcss_pll:
 		vreg_l5a_0p8: ldo5 {
 			regulator-min-microvolt = <800000>;
 			regulator-max-microvolt = <800000>;
@@ -199,7 +181,6 @@
 			regulator-always-on;
 		};
 
-		vddpx_13:
 		vreg_l6a_1p8: ldo6 {
 			regulator-min-microvolt = <1856000>;
 			regulator-max-microvolt = <1856000>;
@@ -237,20 +218,13 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
-		vdd_qfprom:
-		vdd_qfprom_sp:
-		vdda_apc1_cs_1p8:
-		vdda_gfx_cs_1p8:
-		vdda_qrefs_1p8:
 		vdda_qusb_hs0_1p8:
-		vddpx_11:
 		vreg_l12a_1p8: ldo12 {
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1800000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
-		vddpx_2:
 		vreg_l13a_2p95: ldo13 {
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <2960000>;
@@ -333,19 +307,9 @@
 			regulator-always-on;
 		};
 
-		vdda_hp_pcie_1p2:
-		vdda_hv_ebi0:
-		vdda_hv_ebi1:
-		vdda_hv_ebi2:
-		vdda_hv_ebi3:
-		vdda_mipi_csi_1p25:
 		vdda_mipi_dsi0_1p2:
-		vdda_mipi_dsi1_1p2:
-		vdda_pcie_1p2:
 		vdda_ufs1_1p2:
-		vdda_ufs2_1p2:
 		vdda_usb1_ss_1p2:
-		vdda_usb2_ss_1p2:
 		vreg_l26a_1p2: ldo26 {
 			regulator-min-microvolt = <1200000>;
 			regulator-max-microvolt = <1200000>;
@@ -709,7 +673,7 @@
 &spi0 {
 	status = "okay";
 
-	panda_spi: spidev@0 {
+	spidev@0 {
 		/* any device that spidev binds to: the panda isn't in its list */
 		compatible = "commaai,panda", "lwn,bk4";
 		spi-max-frequency = <50000000>;
