@@ -164,6 +164,11 @@ function before_power_drop_monitor {
   grep -q tizi /sys/firmware/devicetree/base/model || exec sv down power_drop_monitor
 }
 
+# as on 4.9, where only the 3X's panel had the limit
+function before_brightnessd {
+  ! grep -q mici /sys/firmware/devicetree/base/model || exec sv down brightnessd
+}
+
 # once per boot, but nothing waits for it. the rest is in boot.sh
 function before_oneshots {
   # boot fires thousands of uevents, each one would fork the helper
