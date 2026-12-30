@@ -197,7 +197,7 @@ run_service background root timesync /usr/bin/python3 -IS /usr/comma/timesync.py
 run_service background root avahi-daemon /usr/comma/avahi.sh
 run_service background root brightnessd $PYTHON /usr/comma/brightnessd.py
 run_service background root power_monitor $PYTHON /usr/comma/power_monitor.py
-run_service background root power_drop_monitor /usr/bin/python3 -u /usr/comma/power_drop_monitor.py
+run_service background root power_drop_monitor $PYTHON /usr/comma/power_drop_monitor.py
 run_service background root oneshots sleep infinity
 
 # This is /etc/runit/2, a service doesn't get here. Give runsvdir a directory for each, /etc/service is a link to it

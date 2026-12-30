@@ -409,6 +409,11 @@ function setup_gpios {
   local base
   base=$(cat /sys/bus/platform/devices/3400000.pinctrl/gpio/gpiochip*/base)
 
+  if grep -q tizi /sys/firmware/devicetree/base/model; then
+    # POWER ALERT, on the PMIC, which has its own first pin
+    pins+=($(($(cat /sys/bus/platform/devices/c440000.spmi:pmic@0:gpio@c000/gpio/gpiochip*/base) + 4 - base)))
+  fi
+
   local p d nodes=()
   for p in "${pins[@]}"; do
     p=$((base + p))
