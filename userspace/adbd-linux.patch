@@ -16,7 +16,7 @@
 +        if (!name.empty()) cmd += " -- " + escape_arg(std::string(name));
 +        return StartSubprocess(cmd, nullptr, SubprocessType::kRaw, SubprocessProtocol::kNone);
 +    } else if (name.starts_with("remount:")) {
-+        return StartSubprocess("/bin/mount -o remount,rw /", nullptr, SubprocessType::kRaw,
++        return StartSubprocess("/usr/comma/writable.sh", nullptr, SubprocessType::kRaw,
 +                               SubprocessProtocol::kNone);
 +    }
 +#endif
