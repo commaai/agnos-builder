@@ -189,18 +189,11 @@ function start_sound {
   echo start > /sys/devices/platform/remoteproc-adsp/remoteproc/*/state
   wait_for $SOUND_TIMEOUT sound_card_ready
 
-  amixer -D hw:0 -q cset "name='SEC_MI2S_RX Audio Mixer MultiMedia1'" 1
-  if grep -q mici /sys/firmware/devicetree/base/model; then
-    amixer -D hw:0 -q cset "name='MultiMedia2 Mixer SEC_MI2S_TX'" 1
-  else
-    amixer -D hw:0 -q cset "name='MultiMedia2 Mixer TERT_MI2S_TX'" 1
-  fi
-
   # mici has no amp config, and starting Python to find that out is most of this job
   grep -q mici /sys/firmware/devicetree/base/model || /usr/local/venv/bin/python /usr/comma/sound/amplifier.py || ret=1
 
-  # sound is ready, let clients in
-  find /dev/snd -maxdepth 1 -type c -exec chgrp audio {} + -exec chmod 660 {} +
+  # last, it lets clients in
+  /usr/comma/sound/routing.sh || ret=1
   return $ret
 }
 
