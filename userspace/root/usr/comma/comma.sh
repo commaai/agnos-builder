@@ -44,38 +44,6 @@ handle_setup_keys () {
   fi
 }
 
-# openpilots for an AGNOS before 21.1 have an updater that can't draw without /dev/ion, so install the AGNOS they want with ours
-update_old_openpilot () {
-  local op=/data/openpilot staging=/data/safe_staging wanted dir
-  # the same check as in launch_chffrplus.sh: any other version is an update, also none at all or a fork's own, like 20.8-sunnypilot.2
-  if ! grep -qsE '^[^#]*/VERSION.*!=.*AGNOS_VERSION' $op/launch_chffrplus.sh; then
-    return
-  fi
-  wanted=$(env -u AGNOS_VERSION bash -c "cd $op; DIR=$op; source ./launch_env.sh; echo \"\$AGNOS_VERSION\"" 2>/dev/null | tail -n 1)
-  if [[ $wanted == "$(< /VERSION)" || ( $wanted =~ ^[0-9.]+ && $(printf '%s\n21.1\n' "${BASH_REMATCH[0]}" | sort -V | head -n 1) == 21.1 ) ]]; then
-    return
-  fi
-
-  # launch_chffrplus.sh is about to install another openpilot, by the same conditions
-  if [[ -f $op/.overlay_init && -z $(find $op/.git -newer $op/.overlay_init 2>/dev/null | head -n 1) &&
-        -f $staging/finalized/.overlay_consistent && ! -d $staging/old_openpilot ]]; then
-    return
-  fi
-
-  for dir in openpilot/common/hardware/comma openpilot/common/hardware/tici common/hardware/tici system/hardware/tici; do
-    dir=$op/$dir
-    if [[ -x $dir/agnos.py && -f $dir/agnos.json ]]; then
-      sudo abctl --set_success
-      if PYTHONPATH=$op $dir/agnos.py --verify $dir/agnos.json; then
-        sudo reboot
-        sleep infinity
-      fi
-      PYTHONPATH=$op /usr/comma/updater $dir/agnos.py $dir/agnos.json  # reboots if it succeeds
-      return
-    fi
-  done
-}
-
 # factory reset handling
 if [ ! -f /run/comma-booted ]; then
   sudo touch /run/comma-booted
@@ -107,7 +75,6 @@ while true; do
   handle_setup_keys
 
   if [ -f $CONTINUE ]; then
-    update_old_openpilot
     exec "$CONTINUE"
   fi
 
