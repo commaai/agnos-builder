@@ -12,16 +12,10 @@ A modem crash during a scan took the whole SDM845 down, for two reasons:
  - The memory of the WLAN firmware was taken away while the WLAN hardware
    still used it, as nothing stops that in a crash. The restarted modem then
    died of the XPU violation. Leave it assigned, like
-   downstream. The RAM dump could only read it in between, so drop it.
+   downstream. The RAM dump, off by default, can't read it any more.
 ---
- drivers/net/wireless/ath/ath10k/qmi.c  | 30 +++------
- drivers/net/wireless/ath/ath10k/qmi.h  |  1 +
- drivers/net/wireless/ath/ath10k/snoc.c | 85 +++++++-------------------
- drivers/net/wireless/ath/ath10k/snoc.h |  1 +
- 4 files changed, 33 insertions(+), 84 deletions(-)
-
 diff --git a/drivers/net/wireless/ath/ath10k/qmi.c b/drivers/net/wireless/ath/ath10k/qmi.c
-index 26883de136..1fad2618a0 100644
+index 26883de1..1fad2618 100644
 --- a/drivers/net/wireless/ath/ath10k/qmi.c
 +++ b/drivers/net/wireless/ath/ath10k/qmi.c
 @@ -91,7 +91,7 @@ static int ath10k_qmi_setup_msa_permissions(struct ath10k_qmi *qmi)
@@ -41,7 +35,7 @@ index 26883de136..1fad2618a0 100644
  	return 0;
  
  err_unmap:
-@@ -108,17 +109,6 @@ static int ath10k_qmi_setup_msa_permissions(struct ath10k_qmi *qmi)
+@@ -108,17 +109,6 @@ err_unmap:
  	return ret;
  }
  
@@ -91,7 +85,7 @@ index 26883de136..1fad2618a0 100644
  	if (!test_bit(ATH10K_SNOC_FLAG_UNREGISTERING, &ar_snoc->flags) &&
  	    !test_bit(ATH10K_SNOC_FLAG_MODEM_STOPPED, &ar_snoc->flags))
 diff --git a/drivers/net/wireless/ath/ath10k/qmi.h b/drivers/net/wireless/ath/ath10k/qmi.h
-index 0816eb4e4a..8a06121e6c 100644
+index 0816eb4e..8a06121e 100644
 --- a/drivers/net/wireless/ath/ath10k/qmi.h
 +++ b/drivers/net/wireless/ath/ath10k/qmi.h
 @@ -107,6 +107,7 @@ struct ath10k_qmi {
@@ -103,7 +97,7 @@ index 0816eb4e4a..8a06121e6c 100644
  	enum ath10k_qmi_state state;
  };
 diff --git a/drivers/net/wireless/ath/ath10k/snoc.c b/drivers/net/wireless/ath/ath10k/snoc.c
-index a570e74d1b..d70e2b2424 100644
+index a570e74d..abeaca95 100644
 --- a/drivers/net/wireless/ath/ath10k/snoc.c
 +++ b/drivers/net/wireless/ath/ath10k/snoc.c
 @@ -478,7 +478,7 @@ static void ath10k_snoc_write32(struct ath10k *ar, u32 offset, u32 value)
@@ -166,66 +160,7 @@ index a570e74d1b..d70e2b2424 100644
  		/*
  		 * Restart the firmware, or probe again if a modem shutdown cut
  		 * the first probe short.
-@@ -1469,50 +1475,6 @@ static void ath10k_snoc_release_resource(struct ath10k *ar)
- 		ath10k_ce_free_pipe(ar, i);
- }
- 
--static void ath10k_msa_dump_memory(struct ath10k *ar,
--				   struct ath10k_fw_crash_data *crash_data)
--{
--	const struct ath10k_hw_mem_layout *mem_layout;
--	const struct ath10k_mem_region *current_region;
--	struct ath10k_dump_ram_data_hdr *hdr;
--	size_t buf_len;
--	u8 *buf;
--
--	if (!crash_data || !crash_data->ramdump_buf)
--		return;
--
--	mem_layout = ath10k_coredump_get_mem_layout(ar);
--	if (!mem_layout)
--		return;
--
--	current_region = &mem_layout->region_table.regions[0];
--
--	buf = crash_data->ramdump_buf;
--	buf_len = crash_data->ramdump_buf_len;
--	memset(buf, 0, buf_len);
--
--	/* Reserve space for the header. */
--	hdr = (void *)buf;
--	buf += sizeof(*hdr);
--	buf_len -= sizeof(*hdr);
--
--	hdr->region_type = cpu_to_le32(current_region->type);
--	hdr->start = cpu_to_le32((unsigned long)ar->msa.vaddr);
--	hdr->length = cpu_to_le32(ar->msa.mem_size);
--
--	if (current_region->len < ar->msa.mem_size) {
--		memcpy_fromio(buf,
--			      (const void __iomem __force *)ar->msa.vaddr,
--			      current_region->len);
--		ath10k_warn(ar, "msa dump length is less than msa size %x, %x\n",
--			    current_region->len, ar->msa.mem_size);
--	} else {
--		memcpy_fromio(buf,
--			      (const void __iomem __force *)ar->msa.vaddr,
--			      ar->msa.mem_size);
--	}
--}
--
- void ath10k_snoc_fw_crashed_dump(struct ath10k *ar)
- {
- 	struct ath10k_fw_crash_data *crash_data;
-@@ -1533,7 +1495,6 @@ void ath10k_snoc_fw_crashed_dump(struct ath10k *ar)
- 
- 	ath10k_err(ar, "firmware crashed! (guid %s)\n", guid);
- 	ath10k_print_driver_info(ar);
--	ath10k_msa_dump_memory(ar, crash_data);
- 	mutex_unlock(&ar->dump_mutex);
- }
- 
-@@ -1557,28 +1518,28 @@ static int ath10k_snoc_modem_notify(struct notifier_block *nb, unsigned long act
+@@ -1557,28 +1563,28 @@ static int ath10k_snoc_modem_notify(struct notifier_block *nb, unsigned long act
  	case QCOM_SSR_BEFORE_SHUTDOWN:
  		ath10k_dbg(ar, ATH10K_DBG_SNOC, "received modem %s event\n",
  			   notify_data->crashed ? "crashed" : "stopping");
@@ -266,7 +201,7 @@ index a570e74d1b..d70e2b2424 100644
  		break;
  
 diff --git a/drivers/net/wireless/ath/ath10k/snoc.h b/drivers/net/wireless/ath/ath10k/snoc.h
-index a8085fc17f..8a0231209e 100644
+index a8085fc1..8a023120 100644
 --- a/drivers/net/wireless/ath/ath10k/snoc.h
 +++ b/drivers/net/wireless/ath/ath10k/snoc.h
 @@ -49,6 +49,7 @@ enum ath10k_snoc_flags {
