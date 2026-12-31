@@ -35,7 +35,7 @@ ARG USERNAME=comma
 
 # Base system setup
 RUN echo "resolvconf resolvconf/linkify-resolvconf boolean false" | debconf-set-selections
-COPY ./userspace/base_setup.sh ./userspace/openpilot_dependencies.sh /tmp/agnos/
+COPY ./userspace/base_setup.sh ./userspace/app_dependencies.sh /tmp/agnos/
 RUN /tmp/agnos/base_setup.sh
 
 # Install openpilot Python dependencies
@@ -94,7 +94,7 @@ RUN tic -x -o /usr/share/terminfo /usr/share/terminfo/ghostty.terminfo && \
 # The standalone apps share their Python runtime and native libraries.
 RUN tar -xJf /usr/comma/agnos-apps.tar.xz -C /usr/comma --no-same-permissions && \
     rm /usr/comma/agnos-apps.tar.xz && \
-    for app in setup reset updater; do ln -sfn agnos-apps/$app /usr/comma/$app; done
+    for app in setup reset; do ln -sfn agnos-apps/$app /usr/comma/$app; done
 COPY ./userspace/root/home/$USERNAME/.config/ /root/.config
 
 RUN chown -R $USERNAME: /home/$USERNAME
@@ -164,9 +164,8 @@ RUN apt-get update && \
     && rm -rf /var/lib/apt/lists/*
 
 FROM agnos-image-tools AS agnos-image-build
-# the partition is 10G, but openpilot's updater didn't always handle the full size
-# openpilot fix, shipped in 0.9.8 (8/18/24): https://github.com/commaai/openpilot/pull/33320
-# Package-install helpers expand the read-only rootfs before writing.
+# The app starts where this ends, and gets the rest of the 11.6G partition. It's found with the size in the ext4
+# header, so any release can change this, but nothing can resize it on the device.
 ARG ROOTFS_IMAGE_SIZE=2048M
 ARG GIT_HASH
 ARG BUILD_DATETIME

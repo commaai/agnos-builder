@@ -1,5 +1,5 @@
 #!/usr/local/venv/bin/python
-# run with openpilot stopped
+# run with the app stopped
 import fcntl
 import glob
 import importlib
@@ -17,7 +17,7 @@ import unittest
 
 PARAMS = "/data/params/d"
 LOG = "/var/log/messages"
-APPS = ("/usr/comma/setup", "/usr/comma/reset", "/usr/comma/updater")
+APPS = ("/usr/comma/setup", "/usr/comma/reset")
 
 # signs of a crash, restart loop or broken filesystem
 LOG_ERRORS = ["segfault", "core dumped", "Traceback (most recent call last)", "Out of memory", "Memory cgroup out of memory", "oom-kill",

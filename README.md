@@ -8,6 +8,14 @@ This is the builder repo for AGNOS, our Ubuntu based OS. AGNOS runs on the comma
 AGNOS includes all the software to boot and run a comma 3X and four.
 This repo builds the two main parts of that (system and kernel) and packages it all up into a "release".
 
+## The app
+
+AGNOS boots, and then runs an app, like [openpilot](https://github.com/commaai/openpilot). This is all AGNOS knows about it:
+
+* it's an ext4 filesystem right after AGNOS's in the system partition, mounted read-only at `/app`. So each A/B slot has its own
+* `/app/launch.sh` starts it, as the `comma` user. If there isn't one, setup runs, and downloads an installer
+* `/app/profile.sh` is optional, login shells source it
+
 ## Development
 
 Any system that supports a recent [Docker](https://docs.docker.com/get-docker/) should work.
@@ -27,15 +35,14 @@ git lfs pull
 
 ### Building
 
-1. (Optional) Because AGNOS currently packages dependencies that [openpilot](https://github.com/commaai/openpilot) uses, run `./sync_openpilot_dependencies.sh` to update them.
+1. (Optional) AGNOS packages the Python dependencies that [openpilot](https://github.com/commaai/openpilot) uses, run `./sync_openpilot_dependencies.sh` to update them.
 
-2. (Optional) The setup, reset, and updater UIs are Python [zipapps](https://docs.python.org/3/library/zipapp.html) built from openpilot using `tools/release/pack.py`. To rebuild them, run from the [openpilot](https://github.com/commaai/openpilot) repo:
+2. (Optional) The setup and reset UIs are built from [openpilot](https://github.com/commaai/openpilot), on an arm64 machine:
 
     ```
     cd /path/to/openpilot
-    python tools/release/pack.py -o /path/to/agnos-builder/userspace/root/usr/comma/setup openpilot.system.ui.setup
-    python tools/release/pack.py -o /path/to/agnos-builder/userspace/root/usr/comma/reset openpilot.system.ui.reset
-    python tools/release/pack.py -o /path/to/agnos-builder/userspace/root/usr/comma/updater openpilot.system.ui.updater
+    tools/release/pack.sh /tmp/apps
+    tar -C /tmp/apps -cJf /path/to/agnos-builder/userspace/root/usr/comma/agnos-apps.tar.xz agnos-apps
     ```
 
 3. Build the kernel and system images:

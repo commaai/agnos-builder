@@ -30,7 +30,6 @@ fi
 export XDG_RUNTIME_DIR="/var/tmp/xdg"
 
 # python setup
-export PYTHONPATH="/data/pythonpath"
 export CC="${CC:-clang}"
 export CXX="${CXX:-clang++}"
 
@@ -42,3 +41,6 @@ source /usr/local/venv/bin/activate
 
 # custom shims
 export PATH="/usr/comma/shims:${PATH}"
+
+# the app can have its own
+if [ -f /app/profile.sh ]; then source /app/profile.sh; fi

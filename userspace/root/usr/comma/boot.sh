@@ -34,7 +34,7 @@ mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
 mount -t tmpfs -o nosuid,nodev,mode=755,size=20% tmpfs /run
 # the log goes through the kernel's, which drops messages from userspace that come too fast
 echo on > /proc/sys/kernel/printk_devkmsg
-# The clock starts in 1970. openpilot knows that a date this old isn't right yet, timesync.py sets the real one.
+# The clock starts in 1970. The app knows that a date this old isn't right yet, timesync.py sets the real one.
 # Before the jobs, they time out by the clock
 date -s 2024-01-01 > /dev/null
 # a subsystem booted before this would take the whole SoC down if it crashes
@@ -101,7 +101,7 @@ function wait_mount {
 function mount_dev {
   mkdir /dev/pts /dev/shm
   mount -t devpts -o nosuid,noexec,gid=5,mode=620,ptmxmode=666 devpts /dev/pts
-  # openpilot's queues are here and its sockets in /tmp. at ~1 kB of memory per file,
+  # the app's queues are here and its sockets in /tmp. at ~1 kB of memory per file,
   # something leaking files hits its memory limit before it takes the last inode
   mount -t tmpfs -o nosuid,nodev,mode=1777,nr_inodes=1M tmpfs /dev/shm
   ln -s /proc/self/fd/0 /dev/stdin
@@ -124,6 +124,17 @@ function mount_firmware {
 
 function mount_persist {
   mount_part persist /persist -o ro,nosuid,nodev,noexec
+}
+
+function mount_app {
+  local dev offset
+  dev=$(findmnt -n -o SOURCE /)
+  offset=$(dumpe2fs -h "$dev" 2>/dev/null | awk '/^Block count:/ {n=$3} /^Block size:/ {printf "%d", n*$3}')
+  if [ -z "$(blkid -p -O "$offset" -s TYPE -o value "$dev")" ]; then
+    echo "no app in this slot"
+    return 0
+  fi
+  mount -t ext4 -o "ro,loop,offset=$offset" "$dev" /app
 }
 
 function mount_data {
@@ -241,7 +252,7 @@ function set_memory_limits {
 
 function set_cpu_limits {
   # CPU policy needs a separate v1 hierarchy.
-  # The app uses its root: child cpusets lose CPUs permanently when openpilot hotplugs them.
+  # The app uses its root: child cpusets lose CPUs permanently when it hotplugs them.
   local background=/dev/cpusets/background
   mkdir /dev/cpusets
   mount -t cgroup -o cpuset,cpu cpusets /dev/cpusets
@@ -260,7 +271,7 @@ function set_ulimits {
 }
 
 function set_irq_affinity {
-  # Cover both existing IRQs and ones requested later. Openpilot moves its own.
+  # Cover both existing IRQs and ones requested later. The app moves its own.
   echo 3 > /proc/irq/default_smp_affinity
   local irq
   for irq in /proc/irq/*/smp_affinity; do
@@ -308,6 +319,10 @@ function setup_devices {
     ret=1
   fi
 
+  # updates can have any partition that's in both slots. these are on the same LUNs as the ones above
+  local slots
+  mapfile -t slots < <(grep -HE '^PARTNAME=.*_[ab]$' /sys/class/block/sd*/uevent)
+
   # on purpose, a device that shows up after this doesn't get its permissions, unless it's hotpluggable.
   # see "no late handling" at the top
   chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0 /dev/dri/{card,controlD,renderD}*
@@ -341,7 +356,7 @@ function setup_devices {
   mkdir -p /dev/disk/by-partlabel /dev/input/by-path /dev/v4l/by-path
 
   local line path dev name
-  for line in "${found[@]}"; do
+  for line in "${found[@]}" "${slots[@]}"; do
     IFS== read -r path name <<< "$line"
     dev=${path%/uevent:PARTNAME}
     dev=${dev##*/}
@@ -409,6 +424,7 @@ run_init mount_debugfs
 run_init mount_pstore
 run_init mount_firmware
 run_init mount_persist
+run_init mount_app
 run_init mount_data
 run_init mount_cache
 run_init mount_tmp

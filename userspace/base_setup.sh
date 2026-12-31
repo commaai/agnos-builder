@@ -4,7 +4,7 @@ USERNAME=comma
 PASSWD=comma
 export DEBIAN_FRONTEND=noninteractive
 
-# Identify this image to openpilot.
+# Identify this image to the app.
 touch /TICI /AGNOS
 
 # Install package management prerequisites.
@@ -85,7 +85,7 @@ echo "vm.dirty_expire_centisecs = 200" >> /etc/sysctl.d/99-comma.conf
 echo "kernel.sched_boost = 1" >> /etc/sysctl.d/99-comma.conf
 echo "kernel.pid_max = 4194304" >> /etc/sysctl.d/99-comma.conf
 echo "net.unix.max_dgram_qlen = 512" >> /etc/sysctl.d/99-comma.conf
-# native crashes go to apport, for openpilot's tombstoned. its own way to set this takes a slow Python start
+# native crashes go to apport, which the app reads. its own way to set this takes a slow Python start
 echo "kernel.core_pattern = |/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -F%F -- %E" >> /etc/sysctl.d/99-comma.conf
 echo "kernel.core_pipe_limit = 10" >> /etc/sysctl.d/99-comma.conf
 echo "fs.suid_dumpable = 2" >> /etc/sysctl.d/99-comma.conf
@@ -99,7 +99,7 @@ install -d -o "$USERNAME" -g "$USERNAME" /data /persist
 install -d /config
 ln -sf /bin/bash /bin/sh
 
-/tmp/agnos/openpilot_dependencies.sh
+/tmp/agnos/app_dependencies.sh
 
 # Versioned LLVM packages don't provide the unversioned commands.
 for tool in /usr/lib/llvm-20/bin/*; do

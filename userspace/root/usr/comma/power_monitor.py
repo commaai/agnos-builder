@@ -54,7 +54,7 @@ def write_param():
     print(f"Failed to write param: {e}")
 
 if __name__ == "__main__":
-  # we limit worst-case power usage when openpilot isn't managing it,
+  # we limit worst-case power usage when the app isn't managing it,
   # e.g. while building or during setup.
 
   threading.Thread(target=check_touches, daemon=True).start()

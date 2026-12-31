@@ -29,7 +29,7 @@ Build: agnos-builder <commit link>
 - [ ] [`test_onroad`](https://github.com/commaai/openpilot/blob/master/openpilot/selfdrive/test/test_onroad.py) passes 20/20
 - [ ] Wi-Fi: lists networks and connects
 - [ ] Modem sees the SIM and a cell tower, no data plan needed: `/dev/shm/modem` has an `iccid` and a `signal_strength`
-- [ ] Sounds work: the mic picks up a sound played on the speaker: `pkill -f manager ; /data/openpilot/scripts/disable-powersave.py && (arecord -q -d 3 -f S16_LE -r 48000 /tmp/rec.wav & aplay -q /data/openpilot/openpilot/selfdrive/assets/sounds/engage.wav; wait)`
+- [ ] Sounds work: the mic picks up a sound played on the speaker: `pkill -f manager ; /app/scripts/disable-powersave.py && (arecord -q -d 3 -f S16_LE -r 48000 /tmp/rec.wav & aplay -q /app/openpilot/selfdrive/assets/sounds/engage.wav; wait)`
 - [ ] Clean openpilot build: `scons -c && ./openpilot/system/manager/build.py`
 - [ ] Factory reset
   - [ ] from openpilot menu
@@ -59,15 +59,19 @@ Build: agnos-builder <commit link>
 ### Setup
 
 - Not a real URL (e.g. `comma`, `abc123`, `...`)
-  - [ ] says it's invalid. tizi: "Ensure the entered URL is valid", mici: "Invalid URL"
+  - [ ] "Check the URL and the internet connection"
   - [ ] try again. tizi: Start over, mici: swipe down
   - [ ] Reboot device
 - Website but not an installer URL (e.g. `github.com`, `comma.ai`, `installer.comma.ai`)
   - [ ] "No custom software found at this URL"
+- An old installer, one that writes `/data/continue.sh`
+  - [ ] "This software doesn't support this version of AGNOS yet"
+- An installer that fails (e.g. one for a branch that doesn't exist)
+  - [ ] back to setup, which shows why
 - Valid installer URL (e.g. `openpilot.comma.ai`)
-  - [ ] Download successful (comma logo or installer appears)
-  - [ ] `/tmp/installer_url` should contain the installer URL
-  - [ ] Boots into openpilot
+  - [ ] shows the progress, reboots, and boots into openpilot in the other slot
+- After a factory reset
+  - [ ] setup runs again
 
 ## Diff-specific checks
 
