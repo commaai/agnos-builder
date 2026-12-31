@@ -50,7 +50,7 @@ FROM agnos-base AS agnos
 COPY --from=agnos-compiler-adbd /tmp/agnos/adbd /usr/comma/adbd
 COPY --from=agnos-compiler-adbd /tmp/adbd-build/packages/modules/adb/NOTICE /usr/share/doc/adbd/NOTICE
 
-# services.sh runs the packaged modem.py (AT + IPv4 PPP).
+# services.sh runs the packaged modem.py (AT, data over the modem's USB Ethernet).
 RUN apt-get update && \
     apt-get install -yq --no-install-recommends \
     python3 \
@@ -117,7 +117,7 @@ RUN echo "session optional pam_exec.so /usr/comma/run_in_app_group.sh" >> /etc/p
 # Prefer ipv4 over ipv6
 RUN echo "precedence ::ffff:0:0/96 100" >> /etc/gai.conf
 
-# Block incoming cellular traffic, including modem.py's PPP interface.
+# Block incoming cellular traffic, on modem.py's interface.
 # The SDM845 kernel supports xtables, not Ubuntu's default nftables backend.
 RUN update-alternatives --set iptables /usr/sbin/iptables-legacy && \
     update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy
