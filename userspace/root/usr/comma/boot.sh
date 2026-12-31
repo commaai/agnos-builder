@@ -225,7 +225,7 @@ function start_sound {
   fi
 
   # mici has no amp config, and starting Python to find that out is most of this job
-  grep -q mici /sys/firmware/devicetree/base/model || /usr/bin/python3 /usr/comma/sound/amplifier.py || ret=1
+  grep -q mici /sys/firmware/devicetree/base/model || /usr/local/venv/bin/python /usr/comma/sound/amplifier.py || ret=1
 
   # sound is ready, let clients in. opening a PCM before the ADSP is up floods the console with errors
   wait_subsys adsp

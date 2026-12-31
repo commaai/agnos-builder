@@ -35,7 +35,9 @@ git lfs pull
 
 ### Building
 
-1. (Optional) The setup and reset UIs are built from [openpilot](https://github.com/commaai/openpilot), on an arm64 machine:
+1. (Optional) AGNOS packages the Python dependencies that [openpilot](https://github.com/commaai/openpilot) uses, run `./sync_openpilot_dependencies.sh` to update them.
+
+2. (Optional) The setup and reset UIs are built from [openpilot](https://github.com/commaai/openpilot), on an arm64 machine:
 
     ```
     cd /path/to/openpilot
@@ -43,7 +45,7 @@ git lfs pull
     tar -C /tmp/apps -cJf /path/to/agnos-builder/userspace/root/usr/comma/agnos-apps.tar.xz agnos-apps
     ```
 
-2. Build the kernel and system images:
+3. Build the kernel and system images:
 
     ```
     ./build_kernel.sh

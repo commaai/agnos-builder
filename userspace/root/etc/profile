@@ -29,6 +29,7 @@ fi
 # display setup
 export XDG_RUNTIME_DIR="/var/tmp/xdg"
 
+# python setup
 export CC="${CC:-clang}"
 export CXX="${CXX:-clang++}"
 
@@ -36,6 +37,10 @@ export PATH="/usr/local/.cargo/bin:$PATH"
 export UV_PYTHON_INSTALL_DIR="/usr/local/uv/python"
 export UV_PYTHON_PREFERENCE=only-system
 export UV_LINK_MODE=copy
+source /usr/local/venv/bin/activate
+
+# custom shims
+export PATH="/usr/comma/shims:${PATH}"
 
 # the app can have its own
 if [ -f /app/profile.sh ]; then source /app/profile.sh; fi

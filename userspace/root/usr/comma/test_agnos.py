@@ -1,7 +1,9 @@
-#!/usr/bin/python3
+#!/usr/local/venv/bin/python
 # run with the app stopped
 import fcntl
 import glob
+import importlib
+import importlib.metadata
 import os
 import re
 import shutil
@@ -25,7 +27,7 @@ LISTENERS = {"sshd", "avahi-daemon"}
 MAX_BOOT_TIME = 5  # seconds from kernel start to magic
 DRM_IOCTL_WAIT_VBLANK = 0xC018643A
 DRM_VBLANK_RELATIVE = 0x1
-# without the app, like after a factory reset
+# without /data/pythonpath, like after a factory reset
 NO_DATA_ENV = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
 
 
@@ -250,19 +252,7 @@ class TestAgnos(unittest.TestCase):
 
   def test_input_hotplug(self):
     # a fake input device that goes away with the process
-    code = """if True:
-      import fcntl, glob, struct, time
-      f = open("/dev/uinput", "wb", buffering=0)
-      fcntl.ioctl(f, 0x40045564, 1)  # UI_SET_EVBIT, EV_KEY
-      fcntl.ioctl(f, 0x40045565, 30)  # UI_SET_KEYBIT, KEY_A
-      f.write(struct.pack("80s1036x", b"test_agnos"))  # struct uinput_user_dev
-      fcntl.ioctl(f, 0x5501)  # UI_DEV_CREATE
-      name = bytearray(32)
-      fcntl.ioctl(f, 0x8020552c, name)  # UI_GET_SYSNAME
-      event = glob.glob(f"/sys/devices/virtual/input/{name.rstrip(bytes(1)).decode()}/event*")[0]
-      print("/dev/input/" + event.split("/")[-1], flush=True)
-      time.sleep(30)
-    """
+    code = "import evdev, time; ui = evdev.UInput(name='test_agnos'); print(ui.device.path, flush=True); time.sleep(30)"
     p = subprocess.Popen(["sudo", sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
     try:
       node = p.stdout.readline().strip()
@@ -297,9 +287,25 @@ class TestAgnos(unittest.TestCase):
     else:
       self.assertTrue("Successfully setup color correction" in log, "magic didn't set the color correction")
 
-  def test_python_packages(self):
-    # /usr/comma's scripts run without the app
-    subprocess.run(["/usr/bin/python3", "-I", "-c", "import pyray, smbus2"], check=True)
+  def test_python_packages_import(self):
+    mods = set()
+    for d in importlib.metadata.distributions():
+      for f in d.files or []:
+        if len(f.parts) == 1 and (f.name.endswith(".py") or ".cpython-" in f.name):
+          mods.add(f.name.split(".")[0])
+        elif len(f.parts) == 2 and f.name == "__init__.py":
+          mods.add(f.parts[0])
+
+    # without /data/pythonpath, like after a factory reset
+    path = sys.path[:]
+    sys.path[:] = [p for p in sys.path if not p.startswith("/data")]
+    try:
+      for m in sorted(mods):
+        if m.isidentifier() and not m.startswith("_"):
+          with self.subTest(module=m):
+            importlib.import_module(m)
+    finally:
+      sys.path[:] = path
 
   def test_standalone_apps_start(self):
     # Native apps cannot be imported through sys.path. Render two frames without
