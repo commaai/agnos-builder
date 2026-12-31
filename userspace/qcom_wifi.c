@@ -1,17 +1,17 @@
 /*
  * The Wi-Fi firmware runs on the modem subsystem, and needs these services from Linux.
- * They're over the kernel's IPC router, see net/ipc_router and include/uapi/linux/msm_ipc.h.
+ * They're over the kernel's IPC router, see net/qrtr and include/uapi/linux/qrtr.h.
  *
  * This replaces Qualcomm's blobs:
  *   rmt_storage: reads and writes the modem's storage partitions for it
- *   pdmappersvc: tells the kernel which part of the modem runs Wi-Fi, so it can watch for restarts
  *   tftp_server: sends the modem the Wi-Fi firmware, wlanmdsp.mbn
- *   cnss_daemon: sends the Wi-Fi firmware the board data for this device's antennas
  */
 #include <arpa/inet.h>
 #include <err.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <glob.h>
+#include <linux/qrtr.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -19,49 +19,37 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define AF_MSM_IPC 27
-#define IPC_LOOKUP_SERVER _IOWR(0xC3, 2, struct ipc_addr)
-#define IPC_BIND_CONTROL_PORT _IOR(0xC3, 4, unsigned int)
-#define IPC_CONFIG_SEC_RULES _IOR(0xC3, 5, uint32_t[4])
-
-// a service and instance (type 1), or a node and port (type 2)
-struct ipc_addr { uint32_t family, type, a, b, reserved; };
-
 static int ipc_socket(void) {
-  int fd = socket(AF_MSM_IPC, SOCK_DGRAM, 0);
+  int fd = socket(AF_QIPCRTR, SOCK_DGRAM, 0);
   if (fd < 0) err(1, "socket");
-  // A modem that crashes may never take what we send. 5 seconds: the router takes this in jiffies as ms, and those are 10 ms
-  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &(struct timeval){.tv_sec = 50}, sizeof(struct timeval));
   return fd;
 }
 
 static int ipc_serve(uint32_t service, uint32_t instance) {
   int fd = ipc_socket();
-  if (bind(fd, (void *)&(struct ipc_addr){AF_MSM_IPC, 1, service, instance, 0}, sizeof(struct ipc_addr)) < 0) err(1, "bind");
+  struct sockaddr_qrtr ns;  // the kernel's name service, on our node
+  if (getsockname(fd, (void *)&ns, &(socklen_t){sizeof(ns)}) < 0) err(1, "getsockname");
+  ns.sq_port = QRTR_PORT_CTRL;
+  struct qrtr_ctrl_pkt pkt = {.cmd = QRTR_TYPE_NEW_SERVER, .server = {.service = service, .instance = instance}};
+  if (sendto(fd, &pkt, sizeof(pkt), 0, (void *)&ns, sizeof(ns)) < 0) err(1, "publish");
   return fd;
 }
 
-// The timeout is in ms, or -1 for none. Only poll() notices that the other end is gone.
-static ssize_t ipc_recv(int fd, void *buf, size_t size, struct ipc_addr *from, int timeout) {
+// The timeout is in ms, or -1 for none
+static ssize_t ipc_recv(int fd, void *buf, size_t size, struct sockaddr_qrtr *from, int timeout) {
   ssize_t n;
   do {
-    struct pollfd p = {.fd = fd, .events = POLLIN};
     errno = ETIMEDOUT;
-    if (poll(&p, 1, timeout) <= 0) return -1;
-    errno = ECONNRESET;
-    if (!(p.revents & POLLIN)) return -1;
-    // the router's notice that a slow client can take more comes out empty, if the address is asked for
+    if (poll(&(struct pollfd){.fd = fd, .events = POLLIN}, 1, timeout) <= 0) return -1;
     n = recvfrom(fd, buf, size, 0, (void *)from, &(socklen_t){sizeof(*from)});
-  } while (n == 0);
+  } while (n >= 0 && from->sq_port == QRTR_PORT_CTRL);  // the name service tells servers about clients that left
   return n;
 }
 
@@ -91,7 +79,7 @@ static void qmi_put(struct qmi *m, uint8_t type, const void *val, uint16_t len) 
 __attribute__((noreturn)) static void qmi_serve(int fd, bool (*handle)(struct qmi *, struct qmi *)) {
   while (true) {
     struct qmi req, resp = {.type = RESPONSE};
-    struct ipc_addr from;
+    struct sockaddr_qrtr from;
     ssize_t n = ipc_recv(fd, &req, sizeof(req), &from, -1);
     if (n < 0) err(1, "recv");
     if (n < 7 || n != 7 + req.len || req.type != REQUEST) continue;
@@ -113,9 +101,9 @@ static int rmtfs_fd;  // the parent has this too, so it's there before the modem
 static uint8_t *mem;
 static uint64_t mem_addr, mem_size;
 
-static uint64_t uio_read(const char *file) {
+static uint64_t mem_read(const char *file) {
   char path[64], buf[32] = "";
-  snprintf(path, sizeof(path), "/sys/class/uio/uio0/%s", file);
+  snprintf(path, sizeof(path), "/sys/class/rmtfs/qcom_rmtfs_mem1/%s", file);
   int fd = open(path, O_RDONLY);
   if (fd < 0 || read(fd, buf, sizeof(buf) - 1) <= 0) err(1, "%s", path);
   close(fd);
@@ -156,11 +144,11 @@ static bool rmtfs_handle(struct qmi *req, struct qmi *resp) {
 }
 
 static void rmtfs(void) {
-  mem_addr = uio_read("maps/map0/addr");
-  mem_size = uio_read("maps/map0/size");
-  int uio = open("/dev/uio0", O_RDWR | O_SYNC);
-  mem = mmap(NULL, mem_size, PROT_READ | PROT_WRITE, MAP_SHARED, uio, 0);
-  if (mem == MAP_FAILED) err(1, "/dev/uio0");
+  mem_addr = mem_read("phys_addr");
+  mem_size = mem_read("size");
+  int fd = open("/dev/qcom_rmtfs_mem1", O_RDWR);
+  mem = mmap(NULL, mem_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (mem == MAP_FAILED) err(1, "/dev/qcom_rmtfs_mem1");
   for (int i = 0; i < 4; i++) {
     char path[64];
     snprintf(path, sizeof(path), "/dev/disk/by-partlabel/%s", parts[i][1]);
@@ -169,37 +157,6 @@ static void rmtfs(void) {
   }
   qmi_serve(rmtfs_fd, rmtfs_handle);
 }
-
-// *** service locator: which protection domain to watch for restarts. From https://github.com/linux-msm/pd-mapper ***
-
-static const struct { const char *service, *domain; uint32_t instance; } domains[] = {
-  {"avs/audio", "msm/adsp/audio_pd", 74},
-  {"kernel/elf_loader", "msm/modem/wlan_pd", 180},
-  {"wlan/fw", "msm/modem/wlan_pd", 180},
-};
-
-static bool locator_handle(struct qmi *req, struct qmi *resp) {
-  size_t len;
-  char *name = qmi_get(req, 1, 1, &len);
-  if (req->id != 0x21 || !name) return false;
-  uint16_t count = 0;
-  uint8_t list[64] = {0};  // a count, then a length prefixed name, the instance, and 5 unused bytes
-  size_t size = 1;
-  for (int i = 0; i < 3; i++) {
-    if (strlen(domains[i].service) != len || memcmp(domains[i].service, name, len) != 0) continue;
-    list[0] = count = 1;
-    list[1] = strlen(domains[i].domain);
-    memcpy(&list[2], domains[i].domain, list[1]);
-    memcpy(&list[2 + list[1]], &domains[i].instance, 4);
-    size = 2 + list[1] + 4 + 5;
-  }
-  qmi_put(resp, 0x10, &count, 2);
-  qmi_put(resp, 0x11, &(uint16_t){1}, 2);
-  qmi_put(resp, 0x12, list, size);
-  return true;
-}
-
-static void locator(void) { qmi_serve(ipc_serve(0x40, 0x101), locator_handle); }
 
 // *** TFTP: the modem loads the Wi-Fi firmware with this. From https://github.com/linux-msm/tqftpserv ***
 
@@ -238,7 +195,7 @@ static bool tftp_send(int fd, int file, char *req, char *end) {
   if (seek > st.st_size) seek = st.st_size;
   if (rsize > st.st_size - seek) rsize = st.st_size - seek;
 
-  struct ipc_addr from;
+  struct sockaddr_qrtr from;
   // it writes a file to see if we work, but never reads it
   for (ssize_t n = 4 + blksize; is_write && n == 4 + blksize;) {
     if ((n = ipc_recv(fd, &p, sizeof(p), &from, TFTP_TIMEOUT)) < 4) return false;
@@ -270,7 +227,7 @@ static int tftp_fd;
 static void tftp(void) {
   while (true) {
     char req[1024] = {0};  // zeros after it, to end the strings
-    struct ipc_addr from;
+    struct sockaddr_qrtr from;
     ssize_t n = ipc_recv(tftp_fd, req, sizeof(req) - 2, &from, -1);
     if (n < 0) err(1, "tftp");
     int conn = ipc_socket(), file = open(WLAN_FW, O_RDONLY);
@@ -283,141 +240,47 @@ static void tftp(void) {
   }
 }
 
-// *** WLFW: the Wi-Fi board data. From the kernel's drivers/soc/qcom/wlan_firmware_service_v01.h ***
-
-static bool wlfw_ready;  // the driver has given the firmware memory
-
-static void wlfw_recv(int fd, struct qmi *m) {
-  struct ipc_addr from;
-  ssize_t n = ipc_recv(fd, m, sizeof(*m), &from, 10000);
-  if (n < 7 || n != 7 + m->len) err(1, "wlfw");
-  if (m->id == 0x2b) wlfw_ready = true;
-}
-
-static uint16_t wlfw_request(int fd, struct qmi *m) {
-  static uint16_t txn;
-  uint16_t want = m->txn = ++txn;
-  if (send(fd, m, 7 + m->len, 0) < 0) err(1, "wlfw");
-  do {
-    wlfw_recv(fd, m);
-  } while (m->type != RESPONSE || m->txn != want);
-  uint16_t *result = qmi_get(m, 2, 4, NULL);
-  return result ? result[1] : 1;
-}
-
-static void wlfw_setup(uint32_t node, uint32_t port) {
-  // comma 3X and four have different antennas
-  int som_id;
-  char path[64];
-  static uint8_t bdf[256 * 1024];
-  FILE *f = fopen("/sys/devices/platform/vendor/vendor:gpio-som-id/som_id", "r");
-  if (!f || fscanf(f, "%d", &som_id) != 1) err(1, "som_id");
-  fclose(f);
-  snprintf(path, sizeof(path), "/usr/comma/wlan/bdwlan.b%02x", som_id);
-  if (!(f = fopen(path, "r"))) err(1, "%s", path);
-  uint32_t size = fread(bdf, 1, sizeof(bdf), f);
-  if (size == 0 || ferror(f)) errx(1, "can't read %s", path);
-  fclose(f);
-
-  int fd = ipc_socket();
-  if (connect(fd, (void *)&(struct ipc_addr){AF_MSM_IPC, 2, node, port, 0}, sizeof(struct ipc_addr)) < 0) err(1, "wlfw");
-
-  // wait until the driver has given it memory, or our requests make it reject the driver's
-  wlfw_ready = false;
-  struct qmi m = {.id = 0x20};  // register for indications
-  qmi_put(&m, 0x13, &(uint8_t){1}, 1);
-  qmi_put(&m, 0x15, &(uint32_t){0x434d4d41}, 4);  // any client ID but the driver's
-  wlfw_request(fd, &m);
-  uint8_t *status = qmi_get(&m, 0x10, 8, NULL);
-  if (status && (*status & 4)) wlfw_ready = true;
-  while (!wlfw_ready) wlfw_recv(fd, &m);
-
-  m = (struct qmi){.id = 0x24};  // capabilities, it answers once it's ready for the file
-  uint16_t ret = wlfw_request(fd, &m);
-  if (ret == 0x77) {
-    // The chip was interrupted while it started, see /etc/runit/3. The next boot has Wi-Fi again.
-    // Restarting the modem can bring it back too, but it can also freeze the device
-    printf("the Wi-Fi chip's clock didn't start\n");
-    close(fd);
-    return;
-  }
-  for (uint32_t seg = 0, pos = 0; ret == 0 && pos < size; seg++) {
-    struct { uint16_t len; uint8_t data[6144]; } d = {.len = size - pos < 6144 ? size - pos : 6144};
-    memcpy(d.data, bdf + pos, d.len);
-    pos += d.len;
-    m = (struct qmi){.id = 0x25};
-    qmi_put(&m, 0x01, &(uint8_t){1}, 1);
-    qmi_put(&m, 0x10, &(uint32_t){0}, 4);
-    qmi_put(&m, 0x11, &size, 4);
-    qmi_put(&m, 0x12, &seg, 4);
-    qmi_put(&m, 0x13, &d, 2 + d.len);
-    qmi_put(&m, 0x14, &(uint8_t){pos == size}, 1);
-    ret = wlfw_request(fd, &m);
-  }
-  if (ret == 0) {  // calibrate, there are no earlier results
-    m = (struct qmi){.id = 0x26};
-    qmi_put(&m, 0x01, &(uint8_t){0}, 1);
-    ret = wlfw_request(fd, &m);
-  }
-  if (ret != 0 && ret != 90) errx(1, "%s: error %d", path, ret);  // 90: it already has the file
-  close(fd);
-  printf("sent %s\n", path);
-}
-
-static void wlfw(void) {
-  // this gets a message for every service that comes and goes
-  int ctrl = ipc_socket();
-  if (ioctl(ctrl, IPC_BIND_CONTROL_PORT, 0) < 0) err(1, "control port");
-  for (uint32_t last = 0;;) {
-    struct { uint32_t service, instance, size, found, mask, node, port, srv[2]; } s = {.service = 0x45, .size = 1};
-    int fd = ipc_socket();
-    ioctl(fd, IPC_LOOKUP_SERVER, &s);
-    close(fd);
-    if (s.port != 0 && s.port != last) wlfw_setup(s.node, s.port);
-    last = s.port;
-    uint32_t msg[5];
-    struct ipc_addr from;
-    if (ipc_recv(ctrl, msg, sizeof(msg), &from, -1) < 0) err(1, "control port");
-    if (msg[0] == 5 && msg[1] == 0x45) last = 0;  // it went down, and can come back on the same port
-  }
-}
-
 // *** main ***
 
-static void (*const jobs[])(void) = {rmtfs, locator, tftp, wlfw};
+static void (*const jobs[])(void) = {rmtfs, tftp};
 static int modem_fd = -1;
 
 static pid_t start(int i) {
   pid_t parent = getpid(), pid = fork();
   if (pid < 0) err(1, "fork");
   if (pid > 0) return pid;
+  signal(SIGTERM, SIG_IGN);  // the modem needs us until the parent has stopped it
   prctl(PR_SET_PDEATHSIG, SIGKILL);
   if (getppid() != parent) exit(1);  // it died before that
-  close(modem_fd);
   jobs[i]();
   exit(1);
 }
 
+static void stop(int sig) {
+  (void)sig;
+  // The kernel counts starts, and there's one more for each time we crashed. This fails once the modem is off
+  while (write(modem_fd, "stop", 4) > 0);
+  _exit(0);
+}
+
 int main(void) {
   setlinebuf(stdout);
-  // Nothing can be sent until security rules are set. We have none, but closing the socket still counts.
-  int fd = ipc_socket();
-  ioctl(fd, IPC_CONFIG_SEC_RULES, (uint32_t[4]){0});
-  close(fd);
+  glob_t g;
+  if (glob("/sys/devices/platform/soc@0/4080000.remoteproc/remoteproc/*/state", 0, NULL, &g) != 0) errx(1, "no modem");
+  if ((modem_fd = open(g.gl_pathv[0], O_WRONLY)) < 0) err(1, "%s", g.gl_pathv[0]);
   rmtfs_fd = ipc_serve(14, 1);
   tftp_fd = ipc_serve(4096, 1);
 
-  pid_t pids[4];
-  for (int i = 0; i < 4; i++) pids[i] = start(i);
-  // This boots the modem, and closing it shuts it down. That needs the jobs: if they're gone it takes 10 s, not 0.5.
-  // When we end, the kernel closes our files before it kills them.
-  // https://github.com/commaai/agnos-kernel-sdm845/blob/8b0e4d289b246a5cc1b0484b25a3f9f8d4772544/drivers/soc/qcom/subsystem_restart.c#L1215-L1251
-  if ((modem_fd = open("/dev/subsys_modem", O_RDONLY)) < 0) err(1, "/dev/subsys_modem");
+  pid_t pids[2];
+  for (int i = 0; i < 2; i++) pids[i] = start(i);
+  // Without the jobs, a stop of the modem can freeze the device
+  signal(SIGTERM, stop);
+  if (write(modem_fd, "start", 5) < 0) err(1, "can't start the modem");
   for (pid_t pid; (pid = wait(NULL)) > 0;) {
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 2; i++) {
       if (pids[i] != pid) continue;
-      sleep(1);
       pids[i] = start(i);
+      sleep(1);
     }
   }
 }

@@ -19,9 +19,6 @@ PARTITION_TIMEOUT=5
 # above PARTITION_TIMEOUT, a mount still has to find its partition and maybe format it
 MOUNT_TIMEOUT=10
 SOUND_TIMEOUT=20
-VIDEO_TIMEOUT=10
-# a DSP comes up in ~0.2s
-SUBSYS_TIMEOUT=10
 
 RET=0
 PIDS=()
@@ -37,8 +34,6 @@ echo on > /proc/sys/kernel/printk_devkmsg
 # The clock starts in 1970. openpilot knows that a date this old isn't right yet, timesync.py sets the real one.
 # Before the jobs, they time out by the clock
 date -s 2024-01-01 > /dev/null
-# a subsystem booted before this would take the whole SoC down if it crashes
-for level in /sys/bus/msm_subsys/devices/subsys*/restart_level; do echo related > "$level"; done
 trap - ERR
 
 # run_init <function>
@@ -127,13 +122,19 @@ function mount_persist {
 }
 
 function mount_data {
-  mount_part userdata /data -o discard,noatime,nodiratime,nosuid,nodev
+  # dioread_lock, the default in 4.9: without it a power cut can leave new files full of zeros
+  mount_part userdata /data -o discard,noatime,nodiratime,nosuid,nodev,dioread_lock
   # first, so comma.sh can still clean up /data if something below fails
   chown comma: /data
   rm -rf /data/tmp
   # the rootfs symlinks /etc paths to these
   mkdir -p /data/etc/netplan /data/etc/NetworkManager/system-connections /data/ssh /data/tmp
   chown comma: /data/ssh /data/tmp
+  # some 3X panels have their color calibration in the touch controller. raylib looks for it here,
+  # and at 4.9's sysfs path
+  local cal=/data/misc/display/color_cal/color_cal
+  mkdir -p "${cal%/*}"
+  [ -e $cal ] || ln -sf /sys/bus/i2c/devices/2-0017/color_cal $cal
 }
 
 function mount_cache {
@@ -171,21 +172,8 @@ function mount_home {
   mount -t overlay overlay -o lowerdir=/usr/default/home,upperdir=/rwtmp/home_upper,workdir=/rwtmp/home_work /home
 }
 
-# wait_subsys <name>
-# a subsystem is up once the kernel marks it ONLINE, after its firmware is running and has
-# reported in. subsystem_get() finishes in a kernel worker, so the boot_adsp write returns before that
-function wait_subsys {
-  local d
-  for d in /sys/bus/msm_subsys/devices/subsys*; do
-    [ "$(< "$d/name")" = "$1" ] && break
-  done
-  [ "$(< "$d/name")" = "$1" ] || { echo "no subsystem $1"; return 1; }
-  wait_for $SUBSYS_TIMEOUT grep -qx ONLINE "$d/state"
-}
-
 function start_venus {
   wait_mount /firmware
-  wait_for $VIDEO_TIMEOUT [ -e /dev/video33 ]
   # opening the node boots the venus encoder
   : < /dev/video33
 }
@@ -198,37 +186,27 @@ function start_sound {
   wait_mount /firmware
   local ret=0
 
-  # for every subsystem, the modem too: don't wait for its ready interrupt
-  echo 1 > /sys/module/subsystem_restart/parameters/enable_debug
-  echo 1 > /sys/kernel/boot_adsp/boot
-
-  # the card registers long before the ADSP is up. it says ONLINE from then on, so only the ADSP's own state says it's up
+  # the card registers once the ADSP's services are up
+  echo start > /sys/devices/platform/remoteproc-adsp/remoteproc/*/state
   wait_for $SOUND_TIMEOUT sound_card_ready
 
   amixer -D hw:0 -q cset "name='SEC_MI2S_RX Audio Mixer MultiMedia1'" 1
   if grep -q mici /sys/firmware/devicetree/base/model; then
-    amixer -D hw:0 -q cset "name='MultiMedia1 Mixer SEC_MI2S_TX'" 1
+    amixer -D hw:0 -q cset "name='MultiMedia2 Mixer SEC_MI2S_TX'" 1
   else
-    amixer -D hw:0 -q cset "name='MultiMedia1 Mixer TERT_MI2S_TX'" 1
-    amixer -D hw:0 -q cset "name='TERT_MI2S_TX Channels'" Two
+    amixer -D hw:0 -q cset "name='MultiMedia2 Mixer TERT_MI2S_TX'" 1
   fi
 
   # mici has no amp config, and starting Python to find that out is most of this job
   grep -q mici /sys/firmware/devicetree/base/model || /usr/local/venv/bin/python /usr/comma/sound/amplifier.py || ret=1
 
-  # sound is ready, let clients in. opening a PCM before the ADSP is up floods the console with errors
-  wait_subsys adsp
+  # sound is ready, let clients in
   find /dev/snd -maxdepth 1 -type c -exec chgrp audio {} + -exec chmod 660 {} +
   return $ret
 }
 
-function set_firmware_timeout {
-  # nothing in userspace provides firmware, a request for a missing one would wait 60s
-  echo 1 > /sys/class/firmware/timeout
-}
-
 function set_memory_limits {
-  # On 4.9, v2 can only do memory and process limits. services.sh puts each service in one of these.
+  # v2 is for memory and process limits. services.sh puts each service in one of these.
   mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 /sys/fs/cgroup
   mkdir -p /sys/fs/cgroup/{app/sessions,background}
   echo "+memory +pids" > /sys/fs/cgroup/cgroup.subtree_control
@@ -237,6 +215,9 @@ function set_memory_limits {
   # a process exiting with thousands of threads stalls the whole SoC, ~8 ms per 1000. the
   # background peaks under 100 tasks
   echo 512 > /sys/fs/cgroup/background/pids.max
+  # any value makes the kernel kill something once the file cache is gone, instead of stalling for minutes. 10 and more
+  # also kills while there still is memory
+  echo 1 > /sys/kernel/mm/lru_gen/min_ttl_ms
 }
 
 function set_cpu_limits {
@@ -310,29 +291,28 @@ function setup_devices {
 
   # on purpose, a device that shows up after this doesn't get its permissions, unless it's hotpluggable.
   # see "no late handling" at the top
-  chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0 /dev/dri/{card,controlD,renderD}*
+  chgrp gpu /dev/dri/{card,renderD}* /dev/dma_heap/system
   # the 3X has no high speed UART
   local uart=()
   [ -e /dev/ttyHS0 ] && uart=(/dev/ttyHS*)
   # /sys/class/gpio is for provisioning, it exports its pins as comma
-  chgrp gpio /dev/gpiochip0 /dev/i2c-* "${uart[@]}" /sys/class/gpio/{export,unexport}
-  chgrp input /dev/input/{event,mouse}* /dev/input/mice
+  chgrp gpio /dev/gpiochip* /dev/i2c-* "${uart[@]}" /sys/class/gpio/{export,unexport}
+  chgrp input /dev/input/event*
   chgrp video /dev/media* /dev/v4l-subdev* /dev/video*
-  chgrp disk /dev/sd* /dev/sg*
+  chgrp disk /dev/sd*
   chgrp dialout /dev/ttyMSM*
-  chmod 660 /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0 /dev/dri/{card,controlD,renderD}* \
-    /dev/gpiochip0 /dev/i2c-* "${uart[@]}" /sys/class/gpio/{export,unexport} \
+  chmod 660 /dev/dri/{card,renderD}* /dev/dma_heap/system \
+    /dev/gpiochip* /dev/i2c-* "${uart[@]}" /sys/class/gpio/{export,unexport} \
     /dev/media* /dev/v4l-subdev* /dev/video* \
-    /dev/sd* /dev/sg* \
+    /dev/sd* \
     /dev/ttyMSM*
-  chmod 666 /dev/input/{event,mouse}* /dev/input/mice /dev/fuse /dev/net/tun /dev/spidev*
+  chmod 666 /dev/input/event* /dev/fuse /dev/net/tun /dev/spidev*
   chmod 664 /dev/rfkill
 
   # not every display and LED is on every device
   local attr video_attrs=()
-  for attr in /sys/class/backlight/panel0-backlight/{brightness,bl_power} \
-      /sys/class/leds/led:{torch,switch}_2/brightness \
-      /sys/devices/platform/soc/soc:qcom,dsi-display@0/max_brightness_percent; do
+  for attr in /sys/class/backlight/panel0-backlight/{brightness,bl_power,max_brightness_percent} \
+      /sys/class/leds/led:{torch,switch}_2/brightness; do
     [ -e "$attr" ] && video_attrs+=("$attr")
   done
   chgrp video "${video_attrs[@]}"
@@ -351,7 +331,7 @@ function setup_devices {
   # the touchscreen and cameras can enumerate in any order
   path=$(ls -d /sys/bus/platform/devices/894000.i2c/i2c-*/*/input/input*/event*)
   ln -sf "../${path##*/}" /dev/input/by-path/platform-894000.i2c-event
-  path=$(ls -d /sys/devices/platform/soc/soc:qcom,cam-req-mgr/video4linux/video*)
+  path=$(ls -d /sys/devices/platform/soc@0/soc@0:qcom,cam-req-mgr/video4linux/video*)
   ln -sf "../../${path##*/}" /dev/v4l/by-path/platform-soc:qcom_cam-req-mgr-video-index0
   path=$(ls -d /sys/devices/platform/cam_sync/video4linux/video*)
   ln -sf "../../${path##*/}" /dev/v4l/by-path/platform-cam_sync-video-index0
@@ -383,13 +363,16 @@ function setup_gpios {
       33   # GPS_SAFEBOOT_N
       32   # GPS_RST_N
     )
-  elif grep -q tizi /sys/firmware/devicetree/base/model; then
-    pins+=(1264) # POWER ALERT, on the PMIC. this is the 4.9 kernel's number, where the base below is 0
   fi
 
   # the number of the SoC's first pin depends on the kernel
   local base
   base=$(cat /sys/bus/platform/devices/3400000.pinctrl/gpio/gpiochip*/base)
+
+  if grep -q tizi /sys/firmware/devicetree/base/model; then
+    # POWER ALERT, on the PMIC, which has its own first pin
+    pins+=($(($(cat /sys/bus/platform/devices/c440000.spmi:pmic@0:gpio@c000/gpio/gpiochip*/base) + 4 - base)))
+  fi
 
   local p d nodes=()
   for p in "${pins[@]}"; do
@@ -416,7 +399,6 @@ run_init mount_var
 run_init mount_home
 run_init start_venus
 run_init start_sound
-run_init set_firmware_timeout
 run_init set_memory_limits
 run_init set_cpu_limits
 run_init set_ulimits

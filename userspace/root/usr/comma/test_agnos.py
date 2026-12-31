@@ -21,7 +21,7 @@ APPS = ("/usr/comma/setup", "/usr/comma/reset", "/usr/comma/updater")
 
 # signs of a crash, restart loop or broken filesystem
 LOG_ERRORS = ["segfault", "core dumped", "Traceback (most recent call last)", "Out of memory", "Memory cgroup out of memory", "oom-kill",
-              "EXT4-fs error", "I/O error"]
+              "EXT4-fs error", "failed to decompress", "I/O error"]
 # process names allowed to listen on anything but loopback
 LISTENERS = {"sshd", "avahi-daemon"}
 MAX_BOOT_TIME = 5  # seconds from kernel start to magic
@@ -124,6 +124,8 @@ class TestAgnos(unittest.TestCase):
   def test_services_running(self):
     # started by params, not on every device, stopped by the rack, and done once the clock is right
     skip = {"ssh", "adbd", "power_drop_monitor", "param_watcher", "timesync"}
+    if "mici" in read("/sys/firmware/devicetree/base/model"):
+      skip.add("brightnessd")
     log = read_log()
     for name in set(glob.glob("*", root_dir="/etc/service")) - skip:
       with self.subTest(service=name):
@@ -220,14 +222,10 @@ class TestAgnos(unittest.TestCase):
     self.assertEqual([f for f in os.listdir("/sys/fs/pstore") if f.startswith("dmesg-")], [])
 
   def test_subsystems(self):
-    for d in glob.glob("/sys/bus/msm_subsys/devices/*"):
-      with open(f"{d}/name") as f:
-        name = f.read().strip()
-      with open(f"{d}/crash_count") as f:
-        self.assertEqual(f.read().strip(), "0", name)
-      if name in ("adsp", "modem"):
-        with open(f"{d}/state") as f:
-          self.assertEqual(f.read().strip(), "ONLINE", name)
+    for d in glob.glob("/sys/class/remoteproc/*"):
+      self.assertEqual(read(f"{d}/state"), "running", read(f"{d}/name"))
+    # a crashed one recovers and runs again, so only the log says it crashed
+    self.assertNotIn("crash detected", run("sudo", "dmesg"))
 
   def test_wifi(self):
     self.assertTrue(wait_for(lambda: os.path.exists("/sys/class/net/wlan0"), 20))

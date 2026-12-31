@@ -6,7 +6,7 @@ import time
 BL_OFF = 4
 BL_POWER_PATH = "/sys/class/backlight/panel0-backlight/bl_power"
 BRIGHTNESS_PATH = "/sys/class/backlight/panel0-backlight/brightness"
-MAX_BRIGHTNESS_PATH= "/sys/devices/platform/soc/soc:qcom,dsi-display@0/max_brightness_percent"
+MAX_BRIGHTNESS_PATH = "/sys/class/backlight/panel0-backlight/max_brightness_percent"
 
 MAX_PERCENT = 90
 MIN_PERCENT = 30

@@ -13,9 +13,11 @@ Here are some useful commands:
   Install Python packages
     └── pip install <pkg>
 
-When modifying AGNOS, keep in mind that the system partition isn't
-particularly large. /data/ is the largest partition, and unlike the
-rest of the partitions, it will persist across AGNOS updates.
+  Edit files in /usr, /etc or /opt
+    └── sudo /usr/comma/writable.sh
+
+The system partition can't be written: all of these last until the next
+reboot. /data/ persists, also across AGNOS updates.
 
 Want a clean slate? Reflash AGNOS with https://flash.comma.ai.
 EOF

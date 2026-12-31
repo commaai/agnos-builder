@@ -453,6 +453,7 @@ class Networkd:
     self.networks: list[tuple[str, ...]] = []
     self.next_start = 0.
     self.last_scan = 0.
+    self.wanted: tuple[str, bool] | None = None  # the hotspot that's up. Unlike self.hotspot, it survives wpa_supplicant
 
     SOCKET.unlink(missing_ok=True)
     self.server = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -506,6 +507,9 @@ class Networkd:
   def start_supplicant(self):
     run("pkill", "-9", "-x", "wpa_supplicant", may_fail=True)  # it may be stuck
     run("ip", "link", "set", IFACE, "down", may_fail=True)  # after a killed hotspot, the driver starts no other one before this
+    # the Wi-Fi firmware has no address of its own. This is the one the 4.9 kernel's driver made up, so routers still know us
+    serial = int(Path("/sys/devices/soc0/serial_number").read_text()) & 0xFFFFFF
+    run("ip", "link", "set", IFACE, "address", "00:0a:f5:" + serial.to_bytes(3, "big").hex(":"))
     conf = RUN / "wpa_supplicant.conf"
     # when nothing is found, scan again after 2, 4, 8, 10 s. Don't leave that to the firmware: if it crashes, nobody scans anymore.
     # Join what the last scan of the UI found without another one
@@ -526,7 +530,9 @@ class Networkd:
 
   def wifi(self):
     ctrl = self.ctrl
+    ctrl.sock.settimeout(5 if self.hotspot is None else 15)  # when a client of the hotspot leaves, the driver waits up to 5 s for its packets
     status = ctrl.status()
+    ctrl.sock.settimeout(5)
     events, ctrl.unread = ctrl.unread, []  # events come before the STATUS reply
     now = time.monotonic()
     state = status.get("wpa_state")
@@ -551,6 +557,7 @@ class Networkd:
       saved.address = dhcp.bound
     if up and ap and self.hotspot is not None and (self.dnsmasq is None or self.dnsmasq.poll() is not None):
       self.dnsmasq = start_hotspot(self.hotspot[1])
+      self.wanted = self.hotspot
 
     self.ip = HOTSPOT_IP if self.dnsmasq is not None else dhcp.bound if dhcp is not None else ""
     self.metered = int(status.get("id_str") or 0)
@@ -582,12 +589,17 @@ class Networkd:
       self.networks = ctrl.scan_results()
     if not up and any(e.startswith("CTRL-EVENT-SCAN-FAILED") for e in events):  # at a start: the last wpa_supplicant's still runs
       self.only_looked, self.last_scan = True, now - SCAN_PERIOD + 1
-    if now > self.last_scan + SCAN_PERIOD and self.hotspot is None and (not up or self.ip) and (active or (self.only_looked and not up)):
+    # with a weak signal, a plain SCAN: wpa_supplicant may then move to a better access point, as the 4.9 kernel's firmware did below -76 dBm.
+    # It would also leave for a network that was used later, even a worse one, so only do it on the last used
+    weak = (state == "COMPLETED" and not ap and self.ip and now > self.last_scan + 60 and
+            ctrl.request(f"GET_NETWORK {network} priority") == str(self.used - 2**31) and
+            -100 < int((re.findall(r"^RSSI=(-\d+)", ctrl.request("SIGNAL_POLL")) or [0])[0]) < -76)
+    if now > self.last_scan + SCAN_PERIOD and self.hotspot is None and (not up or self.ip) and (active or weak or (self.only_looked and not up)):
       self.last_scan = now  # not with the hotspot on or during DHCP: a scan leaves the channel, and packets get lost
-      # once connected, only look: a plain SCAN may also switch to another access point. If the connection drops during that,
-      # wpa_supplicant doesn't scan by itself anymore
-      reply = ctrl.request("SCAN TYPE=ONLY" if up else "SCAN")
-      self.only_looked = up or (self.only_looked and reply != "OK")
+      # else only look once connected. If the connection drops during that, wpa_supplicant may not scan by itself anymore
+      only = up and not weak
+      reply = ctrl.request("SCAN TYPE=ONLY" if only else "SCAN")
+      self.only_looked = only or (self.only_looked and reply != "OK")
 
   # *** networks ***
 
@@ -596,7 +608,7 @@ class Networkd:
     if self.temporary is not None:
       self.ctrl.request(f"REMOVE_NETWORK {self.temporary}")
       self.network = "?"  # the next one may get the same id, and be up at once
-    self.attempt = self.hotspot = self.temporary = None
+    self.attempt = self.hotspot = self.temporary = self.wanted = None
     self.enable_at = float("inf")
     if enable:
       self.ctrl.ok("ENABLE_NETWORK all")
@@ -665,7 +677,11 @@ class Networkd:
       return self.cancel()
     nid = self.ctrl.add_network({"ssid": ssid.encode().hex(), "mode": "2", "frequency": HOTSPOT_FREQUENCY, "key_mgmt": "WPA-PSK",
                                  "proto": "RSN", "pairwise": "CCMP", "psk": wpa_psk(ssid, self.hotspot_password)})
-    self.select(ssid, nid)
+    self.ctrl.ok("SET scan_res_valid_for_connect 86400")  # don't scan first if the last scan is old, that takes seconds
+    try:
+      self.select(ssid, nid)
+    finally:
+      self.ctrl.ok("SET scan_res_valid_for_connect 15")
     self.temporary, self.hotspot = nid, (ssid, share)
 
   def do_hotspot_password(self, ssid: str, password: str):
@@ -694,6 +710,8 @@ class Networkd:
       return
     client.seen += 1
     name, *args = json.loads(data)
+    if name in ("hotspot", "connect", "activate"):
+      self.wanted = None  # before it's done: that may fail
     if name == "active":
       client.active = args[0]
       if client.active and self.running:
@@ -731,6 +749,9 @@ class Networkd:
         if not self.running and time.monotonic() > self.next_start:
           self.next_start = time.monotonic() + 1
           self.start_supplicant()
+          if self.wanted is not None:
+            wanted, self.wanted = self.wanted, None  # one try, until it's up again
+            self.do_hotspot(True, *wanted)
         if self.running:
           self.wifi()
       except (OSError, ValueError) as e:

@@ -107,7 +107,7 @@ function before_magic {
   if [ -e "$node" ] && exec 3<> "$node"; then
     export LISTEN_FDS=1 LISTEN_FDNAMES=mipi_command
   fi
-  # below 0, so the kernel's lowmemorykiller never picks the app
+  # below 0, so the kernel's OOM killer prefers everything else
   echo -500 > /proc/self/oom_score_adj
 }
 
@@ -154,11 +154,6 @@ function before_ssh {
   ssh-keygen -A -f /data
 }
 
-# in the background, if it hangs that mustn't stop the modem
-function before_qcom_wifi {
-  echo 1 > /sys/kernel/boot_wlan/boot_wlan &
-}
-
 function before_lte { /usr/comma/lte/lte.sh start; }
 function after_lte { timeout 5 /usr/comma/lte/lte.sh stop; }
 
@@ -167,6 +162,11 @@ function after_timesync { [ "$CODE" != 0 ] || sv down timesync; }
 
 function before_power_drop_monitor {
   grep -q tizi /sys/firmware/devicetree/base/model || exec sv down power_drop_monitor
+}
+
+# as on 4.9, where only the 3X's panel had the limit
+function before_brightnessd {
+  ! grep -q mici /sys/firmware/devicetree/base/model || exec sv down brightnessd
 }
 
 # once per boot, but nothing waits for it. the rest is in boot.sh

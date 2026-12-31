@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -e
 
-DEFCONFIG=tici_defconfig
+DEFCONFIG=comma_defconfig
 
 # Get directories and make sure we're in the correct spot to start the build
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
@@ -41,13 +41,13 @@ trap "echo \"Cleaning up container:\"; \
 docker container rm -f $CONTAINER_ID" EXIT
 
 # Clone kernel if not done already
-if git submodule status --cached agnos-kernel-sdm845/ | grep "^-"; then
-  echo "Cloning agnos-kernel-sdm845"
-  git submodule update --init agnos-kernel-sdm845
+if git submodule status --cached linux/ | grep "^-"; then
+  echo "Cloning linux"
+  git submodule update --init --depth 1 linux
 fi
 
 build_kernel() {
-  cd agnos-kernel-sdm845
+  cd linux
 
   # Build parameters
   ARCH=$(uname -m)
@@ -58,7 +58,7 @@ build_kernel() {
   # Build arm64 arch
   export ARCH=arm64
 
-  # ccache for the host compiler. the target compiler is set with REAL_CC below
+  # ccache for the host and the target compiler
   export PATH="/usr/lib/ccache:$PATH"
 
   # Avoid LINUX_COMPILE_HOST to change on every run thus invalidating cache
@@ -72,21 +72,25 @@ build_kernel() {
   echo "-- First make --"
   make $DEFCONFIG O=out
   echo "-- Second make: $(nproc --all) cores --"
-  make -j$(nproc --all) O=out REAL_CC="ccache ${CROSS_COMPILE}gcc"  # Image-dtb
+  make -j$(nproc --all) O=out Image qcom/sdm845-comma-{mici,tizi}.dtb
 
   # Turn on if you want perf
   # LDFLAGS=-static make -j$(nproc --all) -C tools/perf
 
-  # Copy over Image-dtb
+  # Make Image-dtb: the bootloader's header for an uncompressed kernel, the kernel, and the DTBs.
+  # The bootloader picks the one whose qcom,board-id matches the device
   mkdir -p $TMP_DIR
   cd $TMP_DIR
-  cp $DIR/agnos-kernel-sdm845/out/arch/arm64/boot/Image-dtb .
+  BOOT_DIR=$DIR/linux/out/arch/arm64/boot
+  perl -e 'print "UNCOMPRESSED_IMG", pack("V", -s shift)' $BOOT_DIR/Image > Image-dtb
+  cat $BOOT_DIR/Image $BOOT_DIR/dts/qcom/sdm845-comma-{mici,tizi}.dtb >> Image-dtb
 
   # Make boot image
+  # fw_devlink.sync_state: turn off what the bootloader left on, though the GPU's GMU never gets a driver
   $TOOLS/mkbootimg \
     --kernel Image-dtb \
     --ramdisk /dev/null \
-    --cmdline "console=ttyMSM0,115200n8 isolcpus=6,7 quiet loglevel=3 earlycon=msm_geni_serial,0xA84000 androidboot.hardware=qcom androidboot.console=ttyMSM0 ehci-hcd.park=3 lpm_levels.sleep_disabled=1 service_locator.enable=1 firmware_class.path=/firmware/image net.ifnames=0 dyndbg=\"\"" \
+    --cmdline "console=ttyMSM0,115200n8 isolcpus=6,7 quiet loglevel=3 earlycon firmware_class.path=/firmware/image net.ifnames=0 reboot=warm fw_devlink.sync_state=timeout" \
     --pagesize 4096 \
     --base 0x80000000 \
     --kernel_offset 0x8000 \
@@ -104,7 +108,7 @@ build_kernel() {
   # Copy to output dir
   mkdir -p $OUTPUT_DIR
   mv $BOOT_IMG $OUTPUT_DIR/
-  cd $DIR/agnos-kernel-sdm845
+  cd $DIR/linux
 
   echo "-- Install kernel UAPI headers --"
   rm -rf $OUTPUT_DIR/linux-headers

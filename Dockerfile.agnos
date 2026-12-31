@@ -154,19 +154,18 @@ RUN rm -rf /usr/share/icons/* && \
 # ##### Image ###### #
 # ################## #
 # Build the system image in BuildKit, so only the sparse image leaves the builder.
-FROM --platform=$BUILDPLATFORM ubuntu:20.04 AS agnos-image-tools
+FROM --platform=$BUILDPLATFORM ubuntu:26.04 AS agnos-image-tools
 RUN apt-get update && \
     apt-get install -yq --no-install-recommends \
     android-sdk-libsparse-utils \
-    e2fsprogs \
+    erofs-utils \
     libcap2-bin \
     zstd \
     && rm -rf /var/lib/apt/lists/*
 
 FROM agnos-image-tools AS agnos-image-build
-# the partition is 10G, but openpilot's updater didn't always handle the full size
-# openpilot fix, shipped in 0.9.8 (8/18/24): https://github.com/commaai/openpilot/pull/33320
-# Package-install helpers expand the read-only rootfs before writing.
+# The filesystem is a lot smaller. openpilot's updater writes the image's hash right behind it: with the size of the ext4 images
+# before, each image overwrites the hash of the last one in its slot, and an older one never looks like it's still there
 ARG ROOTFS_IMAGE_SIZE=2048M
 ARG GIT_HASH
 ARG BUILD_DATETIME
@@ -182,7 +181,8 @@ RUN --mount=type=bind,from=agnos,target=/rootfs,rw \
     setcap cap_net_raw+ep bin/ping && \
     printf "%s\n%s\n" "$GIT_HASH" "$BUILD_DATETIME" > BUILD && \
     mkdir /out && \
-    mkfs.ext4 -q -d /rootfs /tmp/system.img $ROOTFS_IMAGE_SIZE && \
+    mkfs.erofs --quiet --preserve-mtime -zzstd,level=9 -C16384 -Efragments /tmp/system.img /rootfs && \
+    truncate -s ">$ROOTFS_IMAGE_SIZE" /tmp/system.img && \
     img2simg /tmp/system.img /out/system.img && \
     rm /tmp/system.img && \
     if [ -n "$ZSTD" ]; then zstd -q -T0 -9 --rm /out/system.img; fi
