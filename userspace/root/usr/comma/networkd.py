@@ -589,12 +589,17 @@ class Networkd:
       self.networks = ctrl.scan_results()
     if not up and any(e.startswith("CTRL-EVENT-SCAN-FAILED") for e in events):  # at a start: the last wpa_supplicant's still runs
       self.only_looked, self.last_scan = True, now - SCAN_PERIOD + 1
-    if now > self.last_scan + SCAN_PERIOD and self.hotspot is None and (not up or self.ip) and (active or (self.only_looked and not up)):
+    # with a weak signal, a plain SCAN: wpa_supplicant may then move to a better access point, as the 4.9 kernel's firmware did below -76 dBm.
+    # It would also leave for a network that was used later, even a worse one, so only do it on the last used
+    weak = (state == "COMPLETED" and not ap and self.ip and now > self.last_scan + 60 and
+            ctrl.request(f"GET_NETWORK {network} priority") == str(self.used - 2**31) and
+            -100 < int((re.findall(r"^RSSI=(-\d+)", ctrl.request("SIGNAL_POLL")) or [0])[0]) < -76)
+    if now > self.last_scan + SCAN_PERIOD and self.hotspot is None and (not up or self.ip) and (active or weak or (self.only_looked and not up)):
       self.last_scan = now  # not with the hotspot on or during DHCP: a scan leaves the channel, and packets get lost
-      # once connected, only look: a plain SCAN may also switch to another access point. If the connection drops during that,
-      # wpa_supplicant doesn't scan by itself anymore
-      reply = ctrl.request("SCAN TYPE=ONLY" if up else "SCAN")
-      self.only_looked = up or (self.only_looked and reply != "OK")
+      # else only look once connected. If the connection drops during that, wpa_supplicant may not scan by itself anymore
+      only = up and not weak
+      reply = ctrl.request("SCAN TYPE=ONLY" if only else "SCAN")
+      self.only_looked = only or (self.only_looked and reply != "OK")
 
   # *** networks ***
 
