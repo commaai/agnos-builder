@@ -37,7 +37,7 @@ Build: agnos-builder <commit link>
   - [ ] corrupt userdata: `dd if=/dev/zero of=/dev/disk/by-partlabel/userdata count=10 bs=1M`
 - [ ] Clean setup: factory reset -> install openpilot -> openpilot works (candidate is this PR)
   - [ ] release AGNOS, candidate openpilot
-  - [ ] launch AGNOS, candidate openpilot: a device left in its box since launch. Flash both slots, wipe userdata
+  - [ ] launch AGNOS, candidate openpilot: a device left in its box since launch
     - [ ] comma 3X: [AGNOS 8.2](https://github.com/commaai/openpilot/blob/v0.9.4/system/hardware/tici/agnos.json)
     - [ ] comma four: [AGNOS 15.1](https://github.com/commaai/openpilot/blob/v0.10.2/system/hardware/tici/all-partitions.json)
   - [ ] candidate AGNOS, release openpilot
