@@ -1,0 +1,178 @@
+# check=error=true
+# AGNOS on Alpine Linux: musl, and busybox for the small things. userspace/root is the same as in Dockerfile.agnos,
+# userspace/alpine has what differs.
+
+# ################## #
+# ### Package  ##### #
+# ### Compilation ## #
+# ################## #
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS alpine
+
+FROM alpine AS agnos-compiler-musl
+COPY ./userspace/alpine/build_musl.sh ./userspace/alpine/musl-*.patch /tmp/agnos/
+RUN /tmp/agnos/build_musl.sh
+
+# ADB daemon. Alpine only packages the client.
+FROM alpine AS agnos-compiler-adbd
+RUN apk add --no-cache bash build-base clang lld cmake samurai curl patch perl linux-headers bsd-compat-headers \
+    libcap-dev protobuf-dev brotli-dev lz4-dev zstd-dev
+COPY ./userspace/alpine/build_adbd.sh ./userspace/adbd-linux.patch /tmp/agnos/
+RUN /tmp/agnos/build_adbd.sh
+
+# Packages from uv.lock without a musl wheel on PyPI. This is the last Alpine with Python 3.12, see base_setup.sh
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS agnos-compiler-wheels
+RUN apk add --no-cache bash build-base ccache cmake curl git linux-headers meson patch perl pkgconf python3-dev samurai tar uv xz
+COPY ./userspace/alpine/build_wheels.sh /tmp/agnos/
+
+FROM agnos-compiler-wheels AS agnos-compiler-wheels-comma-deps
+RUN apk add --no-cache autoconf automake bison cargo flex libdrm-dev libtool libx11-dev libxcursor-dev libxext-dev libxi-dev \
+    libxinerama-dev libxkbcommon-dev libxrandr-dev mesa-dev wayland-dev wayland-protocols
+RUN /tmp/agnos/build_wheels.sh comma_deps 3613e857b94d22474ec782a0aa3c1682f52b9a8d 122 raylib
+RUN /tmp/agnos/build_wheels.sh comma_deps 7a2fb90ebed0f3f352149f5a6619cf91da3f9db1 123 fastcapnp
+RUN /tmp/agnos/build_wheels.sh comma_deps 0e2a20a3751663f9bdb5ef1a9fe0bda24b829c43 105 \
+    capnproto zstd ffmpeg libusb json11 ncurses eigen acados git-lfs imgui
+
+FROM agnos-compiler-wheels AS agnos-compiler-wheels-gcc-arm-none-eabi
+RUN apk add --no-cache bison flex texinfo
+RUN /tmp/agnos/build_wheels.sh gcc_arm_none_eabi 0e2a20a3751663f9bdb5ef1a9fe0bda24b829c43 105
+
+FROM agnos-compiler-wheels AS agnos-compiler-wheels-tinymesa
+RUN apk add --no-cache bison clang20-dev clang20-static elfutils-dev expat-dev flex glslang-dev libclc-dev libdrm-dev llvm20-dev llvm20-gtest llvm20-static \
+    py3-distlib py3-mako py3-packaging py3-yaml rust rust-bindgen cbindgen rustfmt spirv-tools-dev zlib-dev zstd-dev
+RUN /tmp/agnos/build_wheels.sh tinymesa
+
+FROM agnos-compiler-wheels AS agnos-compiler-wheels-libdatachannel
+RUN /tmp/agnos/build_wheels.sh libdatachannel
+
+# setup downloads openpilot's installer, and old openpilots bring their own updater: both need glibc,
+# and gcompat is missing symbols they use. The standalone apps in agnos-apps use it too.
+# Only programs linked against glibc look in /usr/lib/aarch64-linux-gnu.
+# Alpine has no netplan, networkd needs its generator for the networks an older AGNOS saved.
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS glibc
+RUN apt-get update && apt-get install -yq --no-install-recommends netplan-generator && \
+    mkdir /glibc && cd /usr/lib/aarch64-linux-gnu && \
+    cp libpthread.so.0 libdl.so.2 librt.so.1 libutil.so.1 libgcc_s.so.1 libstdc++.so.6 \
+      $(ldd /usr/libexec/netplan/generate | grep -o '/lib/aarch64[^ ]*') /glibc
+
+# ################## #
+# ###### Base ###### #
+# ################## #
+FROM alpine AS agnos-base
+
+ENV CC=clang CXX=clang++
+
+ARG USERNAME=comma
+
+COPY --from=agnos-compiler-musl /tmp/agnos/musl.apk /tmp/agnos/
+COPY ./userspace/alpine/base_setup.sh /tmp/agnos/
+RUN /tmp/agnos/base_setup.sh
+
+# The openpilot venv. Some packages compile here, the compilers for that stay out of the image
+FROM agnos-base AS agnos-venv
+ENV CC=gcc CXX=g++
+RUN apk add --no-cache build-base cargo pax-utils
+COPY --from=agnos-compiler-wheels-comma-deps /wheels/ /tmp/agnos/wheels/
+COPY --from=agnos-compiler-wheels-gcc-arm-none-eabi /wheels/ /tmp/agnos/wheels/
+COPY --from=agnos-compiler-wheels-tinymesa /wheels/ /tmp/agnos/wheels/
+COPY --from=agnos-compiler-wheels-libdatachannel /wheels/ /tmp/agnos/wheels/
+COPY ./userspace/uv /tmp/agnos/uv
+COPY ./userspace/alpine/python_packages.sh /tmp/agnos/
+RUN /tmp/agnos/python_packages.sh
+
+# ################### #
+# ###### AGNOS ###### #
+# ################### #
+FROM agnos-base AS agnos
+
+COPY --from=agnos-compiler-adbd /tmp/agnos/adbd /usr/comma/adbd
+COPY --from=agnos-compiler-adbd /tmp/adbd-build/packages/modules/adb/NOTICE /usr/share/doc/adbd/NOTICE
+RUN /usr/comma/adbd --version
+
+COPY --from=agnos-venv /usr/local/venv /usr/local/venv
+
+# Root filesystem overlay, all files at their final paths.
+# tar keeps the ownership and permissions of existing directories, COPY resets them.
+# --mode=go-w makes the result independent of the umask of the checkout.
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
+RUN --mount=type=bind,source=userspace,target=/tmp/agnos/userspace \
+    for root in root alpine/root; do \
+      tar -C /tmp/agnos/userspace/$root --owner=0 --group=0 --mode=go-w -cf - . | tar -C / --no-overwrite-dir -xf -; \
+    done && \
+    rm -r /etc/apt /usr/comma/apt_{setup,teardown}.sh
+# Compile the vendor Ghostty definition supplied by the root filesystem overlay.
+RUN tic -x -o /usr/share/terminfo /usr/share/terminfo/ghostty.terminfo && \
+    rm /usr/share/terminfo/ghostty.terminfo
+COPY --from=glibc /usr/lib/ld-linux-aarch64.so.1 /usr/lib/
+COPY --from=glibc /glibc /usr/lib/aarch64-linux-gnu
+COPY --from=glibc /usr/libexec/netplan/generate /usr/libexec/netplan/generate
+# for the LANG in services.sh, glibc programs abort without it
+COPY --from=glibc /usr/lib/locale/C.utf8 /usr/lib/locale/en_US.utf8
+# The standalone apps share their Python runtime and native libraries.
+RUN tar -xJf /usr/comma/agnos-apps.tar.xz -C /usr/comma --no-same-permissions && \
+    rm /usr/comma/agnos-apps.tar.xz && \
+    for app in setup reset updater; do ln -sfn agnos-apps/$app /usr/comma/$app; done && \
+    ln -s /usr/comma/agnos-apps/raylib_nb/libdrm.so.2 /usr/lib/aarch64-linux-gnu/  # for the installer
+COPY ./userspace/root/home/$USERNAME/.config/ /root/.config
+
+RUN chown -R $USERNAME: /home/$USERNAME
+
+COPY ./output/linux-headers/include/ /usr/include/
+
+COPY ./userspace/qcom_wifi.c ./userspace/screen.c ./userspace/alpine/rsyslog_hangs.c ./userspace/power_burn/power_burn_max.c /tmp/agnos/
+RUN clang -O2 -Wall -Wextra -Werror -o /usr/comma/qcom_wifi /tmp/agnos/qcom_wifi.c && \
+    clang -O2 -Wall -Wextra -Werror -o /usr/comma/screen /tmp/agnos/screen.c && chmod u+s /usr/comma/screen && \
+    clang -O2 -Wall -Wextra -Werror -o /usr/comma/rsyslog_hangs /tmp/agnos/rsyslog_hangs.c && \
+    clang -O2 -o /home/$USERNAME/power_burn_max /tmp/agnos/power_burn_max.c && chown $USERNAME: /home/$USERNAME/power_burn_max
+
+# Promote SSH sessions, leaving the listening daemon in the background.
+RUN echo "session optional pam_exec.so /usr/comma/run_in_app_group.sh" >> /etc/pam.d/sshd
+
+COPY ./userspace/trim.sh /tmp/agnos/
+COPY ./userspace/alpine/trim.sh /tmp/agnos/alpine/
+RUN /tmp/agnos/trim.sh && /tmp/agnos/alpine/trim.sh && rm -r /tmp/agnos
+
+# Setup RO rootfs
+RUN mkdir -p /rwtmp
+RUN mkdir -p /tmptmp
+COPY ./userspace/readonly_setup.sh /tmptmp/readonly_setup.sh
+RUN /tmptmp/readonly_setup.sh && rm -rf /tmptmp
+
+# copy version file
+COPY VERSION /VERSION
+
+# ################## #
+# ##### Image ###### #
+# ################## #
+# The same as in Dockerfile.agnos, except for /etc/hosts
+FROM --platform=$BUILDPLATFORM ubuntu:20.04 AS agnos-image-tools
+RUN apt-get update && \
+    apt-get install -yq --no-install-recommends \
+    android-sdk-libsparse-utils \
+    e2fsprogs \
+    libcap2-bin \
+    zstd \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM agnos-image-tools AS agnos-image-build
+ARG ROOTFS_IMAGE_SIZE=2048M
+ARG GIT_HASH
+ARG BUILD_DATETIME
+# Compress the image for remote builders, where the download is the bottleneck
+ARG ZSTD
+# These files are bind mounted in containers, so they can only be set here.
+RUN --mount=type=bind,from=agnos,target=/rootfs,rw \
+    cd /rootfs && \
+    ln -sf /proc/sys/kernel/hostname etc/hostname && \
+    ln -sf /run/hosts etc/hosts && \
+    ln -sf /run/networkd/resolv.conf etc/resolv.conf && \
+    ln -sf ../proc/self/mounts etc/mtab && \
+    setcap cap_net_raw+ep usr/bin/ping && \
+    printf "%s\n%s\n" "$GIT_HASH" "$BUILD_DATETIME" > BUILD && \
+    mkdir /out && \
+    mkfs.ext4 -q -d /rootfs /tmp/system.img $ROOTFS_IMAGE_SIZE && \
+    img2simg /tmp/system.img /out/system.img && \
+    rm /tmp/system.img && \
+    if [ -n "$ZSTD" ]; then zstd -q -T0 -9 --rm /out/system.img; fi
+
+FROM scratch AS agnos-image
+COPY --from=agnos-image-build /out/ /

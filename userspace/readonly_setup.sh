@@ -3,7 +3,7 @@
 # Setup symlinks to preserve non-volatile state on userdata
 
 # /etc
-rm /etc/ssh/ssh_host*
+rm -f /etc/ssh/ssh_host*
 
 rm -rf /etc/netplan/
 ln -s /data/etc/netplan/ /etc/netplan

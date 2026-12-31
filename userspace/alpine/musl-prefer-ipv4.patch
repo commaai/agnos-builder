@@ -1,0 +1,12 @@
+Prefer IPv4 over IPv6, like "precedence ::ffff:0:0/96 100" in glibc's /etc/gai.conf. musl has no configuration for it.
+--- a/src/network/lookup_name.c
++++ b/src/network/lookup_name.c
+@@ -237,7 +237,7 @@
+ 	unsigned char prec, label;
+ } defpolicy[] = {
+ 	{ "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\1", 15, 0xff, 50, 0 },
+-	{ "\0\0\0\0\0\0\0\0\0\0\xff\xff", 11, 0xff, 35, 4 },
++	{ "\0\0\0\0\0\0\0\0\0\0\xff\xff", 11, 0xff, 100, 4 },
+ 	{ "\x20\2", 1, 0xff, 30, 2 },
+ 	{ "\x20\1", 3, 0xff, 5, 5 },
+ 	{ "\xfc", 0, 0xfe, 3, 13 },
