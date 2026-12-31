@@ -133,7 +133,7 @@ class TestAgnos(unittest.TestCase):
           self.assertNotIn(f" {name}: exited:", log)
 
   def test_init(self):
-    self.assertEqual(run("sudo", "readlink", "/proc/1/exe"), "/usr/sbin/runit")
+    self.assertEqual(os.path.basename(run("sudo", "readlink", "/proc/1/exe")), "runit")
     # installing a package does this, and it must not end anything
     services = run("pgrep", "-o", "runsvdir")
     subprocess.run(["sudo", "kill", "-ALRM", "1"], check=True)

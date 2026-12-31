@@ -1,0 +1,12 @@
+#!/bin/bash
+# reboot or poweroff. -f does it right away, without stopping anything
+case "${0##*/}" in
+  reboot) level=6 magic=0x1234567 ;;
+  poweroff) level=0 magic=0x4321fedc ;;
+esac
+case "$*" in
+  # adb reboot <reason>. there are no reasons here, it's a normal reboot
+  "" | "-- "*) exec runit-init $level ;;
+  -f) sync; exec python3 -ISc "import ctypes; ctypes.CDLL(None).reboot($magic)" ;;
+  *) echo "usage: ${0##*/} [-f]" >&2; exit 1 ;;
+esac

@@ -1,0 +1,4 @@
+#!/bin/sh
+# networkd runs "netplan generate" for networks an older AGNOS saved. Void doesn't have it, so those have to be set up again
+echo "netplan: not on Void" >&2
+exit 1

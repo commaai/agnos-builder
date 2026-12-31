@@ -1,0 +1,144 @@
+# check=error=true
+# AGNOS on Void Linux instead of Ubuntu, see userspace/void/
+
+# ################## #
+# #### Packages #### #
+# ################## #
+
+# for userspace/void/update.sh
+FROM --platform=$BUILDPLATFORM ghcr.io/void-linux/void-glibc-full@sha256:7e81d4d41eb8c5e98faf52cc600f4ccebb51681562898809d8ced34ec572fd5d AS void-lock
+ENV XBPS_ARCH=aarch64
+COPY ./userspace/void/lock.sh ./userspace/void/packages ./userspace/void/packages.adbd /tmp/agnos/
+COPY ./userspace/void/root/etc/xbps.d/ /tmp/agnos/xbps.d/
+RUN cd /tmp/agnos && ./lock.sh packages packages.adbd > packages.lock
+
+FROM scratch AS void-lock-file
+COPY --from=void-lock /tmp/agnos/packages.lock /
+
+# build_system.sh downloaded the packages in packages.lock. The rootfs starts empty, only this image's xbps is used.
+FROM ghcr.io/void-linux/void-glibc-full@sha256:7e81d4d41eb8c5e98faf52cc600f4ccebb51681562898809d8ced34ec572fd5d AS void-bootstrap
+COPY ./build/void/ /packages/
+RUN xbps-rindex -a /packages/*.xbps > /dev/null
+COPY ./userspace/void/root/etc/xbps.d/ /rootfs/etc/xbps.d/
+COPY ./userspace/void/packages /tmp/
+RUN xbps-install -r /rootfs -C /rootfs/etc/xbps.d -i -R /packages -y $(grep -v '^#' /tmp/packages)
+
+# ################## #
+# ###### Base ###### #
+# ################## #
+FROM scratch AS void-base
+COPY --from=void-bootstrap /rootfs/ /
+ENV CC=clang CXX=clang++
+RUN mkdir -p /tmp/agnos
+COPY ./userspace/void/base_setup.sh /tmp/agnos/
+RUN /tmp/agnos/base_setup.sh
+
+# ################## #
+# ###### adbd ###### #
+# ################## #
+FROM void-base AS void-adbd
+COPY --from=void-bootstrap /packages/ /packages/
+COPY ./userspace/void/packages.adbd ./userspace/void/build_adbd.sh ./userspace/adbd-linux.patch /tmp/agnos/
+RUN xbps-install -i -R /packages -y $(grep -v '^#' /tmp/agnos/packages.adbd)
+RUN /tmp/agnos/build_adbd.sh
+
+# ################### #
+# ###### AGNOS ###### #
+# ################### #
+FROM void-base AS agnos
+
+ARG USERNAME=comma
+ARG XDG_DATA_HOME="/usr/local"
+
+# Void only has Python 3.14, openpilot needs 3.12. The pinned uv has the hash of this one.
+ENV UV_PYTHON_INSTALL_DIR=/usr/local/uv/python
+RUN uv python install --no-bin 3.12.13 && \
+    uv venv $XDG_DATA_HOME/venv --seed --python-preference only-managed --python=3.12
+
+# Install openpilot python packages
+COPY ./userspace/uv /tmp/agnos/uv
+RUN source $XDG_DATA_HOME/venv/bin/activate && \
+    cd /tmp/agnos/uv && \
+    MAKEFLAGS="-j$(nproc)" UV_NO_CACHE=1 UV_PROJECT_ENVIRONMENT=$XDG_DATA_HOME/venv uv sync --frozen --inexact --compile-bytecode \
+      --no-install-package openpilot \
+      --no-install-package msgq-ipc \
+      --no-install-package opendbc \
+      --no-install-package pandacan \
+      --no-install-package rednose \
+      --no-install-package teleoprtc \
+      --no-install-package tinygrad
+
+COPY ./userspace/install_terminfo.sh /tmp/agnos/
+RUN /tmp/agnos/install_terminfo.sh
+
+COPY --from=void-adbd /tmp/agnos/adbd /usr/comma/adbd
+COPY --from=void-adbd /tmp/adbd-build/packages/modules/adb/NOTICE /usr/share/doc/adbd/NOTICE
+RUN /usr/comma/adbd --version
+
+# Root filesystem overlays, all files at their final paths. Void's /usr/sbin and /usr/lib64 are links, which these keep.
+RUN --mount=type=bind,source=userspace,target=/tmp/agnos/userspace \
+    set -o pipefail && \
+    for root in root void/root; do \
+      tar -C /tmp/agnos/userspace/$root --exclude=./etc/apt --exclude=./usr/lib64 --exclude=./usr/sbin/netplan --exclude=./usr/comma/apt_\* \
+        --owner=0 --group=0 --mode=go-w -cf - . | \
+        tar -C / --no-overwrite-dir --keep-directory-symlink -xf - || exit 1; \
+    done
+# Compile the vendor Ghostty definition supplied by the root filesystem overlay.
+RUN tic -x -o /usr/share/terminfo /usr/share/terminfo/ghostty.terminfo && \
+    rm /usr/share/terminfo/ghostty.terminfo
+# The standalone apps share their Python runtime and native libraries.
+RUN tar -xJf /usr/comma/agnos-apps.tar.xz -C /usr/comma --no-same-permissions && \
+    rm /usr/comma/agnos-apps.tar.xz && \
+    for app in setup reset updater; do ln -sfn agnos-apps/$app /usr/comma/$app; done
+COPY ./userspace/root/home/$USERNAME/.config/ /root/.config
+
+RUN chown -R $USERNAME: /home/$USERNAME
+
+COPY ./output/linux-headers/include/ /usr/include/
+
+COPY ./userspace/qcom_wifi.c ./userspace/screen.c ./userspace/power_burn/power_burn_max.c /tmp/agnos/
+RUN clang -O2 -Wall -Wextra -Werror -o /usr/comma/qcom_wifi /tmp/agnos/qcom_wifi.c && \
+    clang -O2 -Wall -Wextra -Werror -o /usr/comma/screen /tmp/agnos/screen.c && chmod u+s /usr/comma/screen && \
+    clang -O2 -o /home/$USERNAME/power_burn_max /tmp/agnos/power_burn_max.c -lpthread && \
+    chown $USERNAME: /home/$USERNAME/power_burn_max
+
+COPY ./userspace/trim_venv.sh ./userspace/void/trim.sh ./userspace/void/finalize.sh /tmp/agnos/
+RUN /tmp/agnos/finalize.sh
+
+# copy version file
+COPY VERSION /VERSION
+
+# ################## #
+# ##### Image ###### #
+# ################## #
+# Same as in Dockerfile.agnos
+FROM --platform=$BUILDPLATFORM ubuntu:20.04 AS agnos-image-tools
+RUN apt-get update && \
+    apt-get install -yq --no-install-recommends \
+    android-sdk-libsparse-utils \
+    e2fsprogs \
+    libcap2-bin \
+    zstd \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM agnos-image-tools AS agnos-image-build
+ARG ROOTFS_IMAGE_SIZE=2048M
+ARG GIT_HASH
+ARG BUILD_DATETIME
+ARG ZSTD
+# These files are bind mounted in containers, so they can only be set here.
+RUN --mount=type=bind,from=agnos,target=/rootfs,rw \
+    cd /rootfs && \
+    ln -sf /proc/sys/kernel/hostname etc/hostname && \
+    ln -sf /run/hosts etc/hosts && \
+    ln -sf /run/networkd/resolv.conf etc/resolv.conf && \
+    setcap cap_net_raw+ep usr/bin/iputils-ping && \
+    printf "%s\n%s\n" "$GIT_HASH" "$BUILD_DATETIME" > BUILD && \
+    mkdir /out && \
+    mkfs.ext4 -q -d /rootfs /tmp/system.img $ROOTFS_IMAGE_SIZE && \
+    img2simg /tmp/system.img /out/system.img && \
+    rm /tmp/system.img && \
+    if [ -n "$ZSTD" ]; then zstd -q -T0 -9 --rm /out/system.img; fi
+
+FROM scratch AS agnos-image
+COPY --from=agnos-image-build /out/ /
