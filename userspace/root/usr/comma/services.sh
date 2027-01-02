@@ -196,10 +196,10 @@ run_service app root adbd /usr/comma/adbd
 run_service background root ssh /usr/sbin/sshd -D
 run_service background root param_watcher /usr/comma/param_watcher.sh
 run_service background root qcom_wifi /usr/comma/qcom_wifi
-run_service background root networkd /usr/bin/python3 -IB /usr/comma/networkd.py
+run_service background root networkd /usr/bin/python3.12 -IB /usr/comma/networkd.py
 run_service background root lte sleep infinity
-run_service background comma modem /usr/bin/python3 -u /usr/comma/modem.py
-run_service background root timesync /usr/bin/python3 -IS /usr/comma/timesync.py
+run_service background comma modem /usr/bin/python3.12 -u /usr/comma/modem.py
+run_service background root timesync /usr/bin/python3.12 -IS /usr/comma/timesync.py
 run_service background root avahi-daemon /usr/comma/avahi.sh
 run_service background root brightnessd $PYTHON /usr/comma/brightnessd.py
 run_service background root power_monitor $PYTHON /usr/comma/power_monitor.py

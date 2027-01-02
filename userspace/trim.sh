@@ -3,6 +3,14 @@
 site=/usr/local/venv/lib/python3.12/site-packages
 lib=/usr/lib/aarch64-linux-gnu
 
+# Packages nothing uses here: the LLVM behind Mesa's drivers, gcc's sanitizers, and setuptools for launchpadlib's tests.
+# Without these dependencies apt can remove them, and still installs them for what needs them.
+drop() { sed -i -E "/^Package: $1\$/,/^\$/ s/, ($2)( \([^)]*\))?//g" /var/lib/dpkg/status; }
+drop mesa-libgallium libllvm22
+drop libgcc-15-dev 'lib(asan8|hwasan0|lsan0|tsan2|ubsan1)'
+drop python3-lazr.restfulclient python3-setuptools
+apt-get purge --autoremove -yq libllvm22 libz3-4 libasan8 libhwasan0 liblsan0 libtsan2 libubsan1 python3-setuptools python3-pkg-resources
+
 # Debug info only, function names stay for backtraces.
 # GNU strip corrupts the layout of the patched tinymesa libraries.
 find "$site"/{tinymesa,capnp,zstandard,kiwisolver,fontTools,raylib,raylib_nb,PIL,pillow.libs,nacl,Crypto,wcwidth} \
@@ -27,15 +35,15 @@ rm -r "$site"/{CMakeFiles,Makefile,cmake_install.cmake,cmake_uninstall.cmake,lib
 rm /usr/lib/python3.12/config-3.12-aarch64-linux-gnu/libpython3.12{,-pic}.a "$lib"/libpython3.12.a
 rm "$lib"/lib{gio-2.0,glib-2.0,gobject-2.0,sepol,selinux,blkid,pcre2-8,pcre2-16,pcre2-32}.a
 # Objective-C, and gcc's sanitizers: clang only looks for its own
-rm /usr/lib/gcc/aarch64-linux-gnu/13/lib{asan,hwasan,lsan,tsan,ubsan,objc,objc_gc}.a
+rm /usr/lib/gcc/aarch64-linux-gnu/15/lib{asan,hwasan,lsan,tsan,ubsan,objc,objc_gc}.a
 
 # Vim's translations, en_US is the only locale. Changelogs of the installed packages.
 rm -r /usr/share/vim/vim91/lang
 find /usr/share/doc -name 'changelog*' -delete
 
-# Info pages without a reader, JavaScript for HTML docs that aren't installed, test data, package build logs,
+# Info pages without a reader, test data, package build logs,
 # and gdb's instruction set simulator.
-rm -r /usr/share/info/* /usr/share/javascript /usr/share/perl/5.38.2/unicore/TestNorm.pl \
+rm -r /usr/share/info/* /usr/share/perl/5.40.1/unicore/TestNorm.pl \
   /usr/lib/python3/dist-packages/launchpadlib/{testing,tests} /usr/bin/aarch64-linux-gnu-run
 find /usr/share/doc -xtype l -delete
 find /var/log -type f -name '*.log' -delete
@@ -60,7 +68,7 @@ rm -rf /usr/lib/udev /etc/udev /usr/lib/systemd /etc/systemd
 rm /etc/runit/ctrlaltdel
 
 # goes over loglevel=3 from the kernel cmdline, the serial console is slow enough that printing errors stalls boot
-rm /etc/sysctl.d/10-console-messages.conf
+ln -s /dev/null /etc/sysctl.d/55-console-messages.conf
 
 # These ship the same files twice.
 hardlink -t /usr/bin /usr/lib/git-core
